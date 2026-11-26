@@ -199,7 +199,9 @@ heading itself when the list is empty. Leave `replaceAll` false.
 3. **Confirm it is the right vault, once per session, before the first write.**
    `list_directory('/')` costs one call. A root holding any of `tickets/`,
    `knowledge/`, `inbox/`, or nothing at all is the expected shape; loose files
-   the user added themselves are fine. **Other folders at the root mean you are
+   the user added themselves are fine, and so is `organizer/`, which belongs to
+   the `vam-organizer` plugin — never read or write inside it from this skill.
+   **Any other folder at the root means you are
    probably mounted on a different vault.** Stop and say so; the fix is
    `claude mcp list`, reading the *path* rather than the word `Connected`,
    because a stale process environment can survive a restart.

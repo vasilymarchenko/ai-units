@@ -166,8 +166,8 @@ variable" diagnostic for plugin-provided servers the way there is for ones
 declared in `~/.claude.json`.
 
 The second guard is thin, deliberately. `save` checks the vault root once per
-session and stops when it finds folders that are not `tickets/`, `knowledge/` or
-`inbox/` — that
+session and stops when it finds folders that are not `tickets/`, `knowledge/`,
+`inbox/` or `organizer/` (owned by `vam-organizer`) — that
 catches the dangerous case, a full but *wrong* vault. It cannot catch an empty one,
 because an empty vault is also what a correct new vault looks like. So check
 `claude mcp list` after setting up a machine, and read the path rather than

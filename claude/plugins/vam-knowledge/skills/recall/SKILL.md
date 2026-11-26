@@ -14,7 +14,8 @@ Resolve the vault per `references/vaults.md`. One vault present in the session �
 use it silently. No vault tools at all → say so and stop.
 
 A vault that reads as completely empty, or whose root holds folders other than
-`tickets/`, `knowledge/` and `inbox/`, is usually a misconfigured connector
+`tickets/`, `knowledge/`, `inbox/` and `organizer/` (the `vam-organizer`
+plugin's own folder, not part of the knowledge base), is usually a misconfigured connector
 rather than the truth about the user's notes. `get_vault_stats` and
 `list_directory('/')` answer that in one call each. Say so, and point at
 `claude mcp list` — **read the path printed there, not the word `Connected`**. A
