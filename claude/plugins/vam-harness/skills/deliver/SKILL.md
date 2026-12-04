@@ -57,7 +57,9 @@ worktrees are cut from it. If it is not, say so and stop.
 
 1. Read the task document in full. Read the repository's `CLAUDE.md` (and what it
    points to), `README`, and `git log --oneline -15` for conventions: commit message
-   style, version bumps, the merge method used so far (merge commits, squash, rebase).
+   style, version bumps, the merge method used so far. The workflow merges with merge
+   commits or squash; a repository that rebase-merges gets squash (a branch brought up
+   to date by a merge commit may not rebase cleanly).
 2. Find the **checks**: the commands that must pass before a push (from the document,
    `CLAUDE.md`, `package.json`, a `tests/` script, CI config). Run them once on the base
    branch. A check that already fails on the base is a question for step 3.
@@ -66,6 +68,13 @@ worktrees are cut from it. If it is not, say so and stop.
      cut worktrees from.
    - `gh auth status` shows a sign-in for the repository's host; `gh repo view <slug>
      --json viewerPermission` is `WRITE` or higher; `git ls-remote origin` works.
+   - **No permission prompts on the way.** An agent's command that waits for a prompt
+     hangs the run for as long as the user is away, and the workflow never returns. The
+     agents run `git push`, `gh pr create`, `gh pr comment`, `gh api` (GET and POST),
+     `gh pr merge` and the checks. They must go through without a prompt: the session's
+     permission mode lets them run (auto mode, or a mode that skips prompts), or the
+     `permissions.allow` rules in the user's and the project's `settings.json` cover
+     them. If you cannot tell that they do, it is a question for step 3.
    - The Workflow tool is available. Note how many agents the plan needs (step 2); if it
      is more than the session's workflow size guideline, say so at step 3 so the user can
      raise it ("Dynamic workflow size" in the app's config) before leaving.
@@ -128,6 +137,8 @@ questions; put a recommended option first). Typical ones:
   release, publish, deploy, a version bump the docs leave open — when the document does
   not already say;
 - a split that the document could be read either way on;
+- the commands the agents need may stop on a permission prompt (step 1) — the user
+  switches the permission mode or adds allow rules before leaving;
 - the workflow size from step 1.
 
 Show the plan in a few lines with it: the units, their order, the agent count. If
@@ -149,42 +160,55 @@ Workflow({
     checks:      ["<command>", "..."],
     acceptance:  "<how to see it working, from the document; empty if only the checks>",
     conventions: "<one paragraph: commit style, version bumps, PR body rules, anything the agents must follow>",
-    mergeMethod: "merge" | "squash" | "rebase",
+    mergeMethod: "merge" | "squash",
     units:       [{ id, title, scope, branch, dependsOn: [] }],
-    retry:       {}
+    retry:       {},
+    prior:       []
   }
 })
 ```
 
-Pass `args` as a JSON object, not a string. The workflow runs in the background; you are
-notified when it ends. Do not poll it.
+Pass `args` as a JSON object, not a string. The workflow checks the plan first (ids,
+dependencies, cycles, the repository fields) and stops with step `plan` before any agent
+runs if something is wrong. It runs in the background; you are notified when it ends. Do
+not poll it.
 
 ## 5. Supervise stops
 
-The workflow returns `{status: "merged" | "stopped", stop?: {unit, step, status, reason},
-merged, notStarted, units}`. On `stopped`, read `stop` and the unit's results, then:
+The workflow returns `{status: "merged" | "stopped", stops: [{unit, step, status,
+reason}], merged, notStarted, units}`. A wave runs to its end, so several units can stop
+in one run. On `stopped`, handle **every** entry of `stops`, reading that unit's results:
 
 - **Outside blocker** (network, a host rejecting this machine, sign-in expired): wait for
   it in the background with a bounded loop — for example
   `until gh api --hostname <host> user >/dev/null 2>&1; do sleep 60; done` with a time
   limit of a few hours — then resume.
-- **An agent failed or died** (a flaky tool, a timeout): resume once.
+- **An agent failed or died** (a flaky tool, a timeout), or step `unknown` (the script
+  failed inside the unit; read the run's `journal.jsonl`): resume once.
 - **The merge step was refused by a permission check.** The user's approval lives in
   this session, and a permission check may not accept it from an agent. Run the merge
-  here once, exactly as the step would:
-  `gh pr merge <number> -R <slug> --<mergeMethod> --delete-branch`. If it goes through,
-  resume with the `merge` step bumped (the agent sees the PR merged and returns done).
-  If it is refused here too, stop and report.
+  here once, exactly as the step would: `gh pr merge <number> -R <slug> --<mergeMethod>`,
+  then `git push origin --delete <branch>`. If it goes through, resume (the merge step
+  sees the PR merged and returns done). If it is refused here too, stop and report.
 - **A refused permission of any other step, branch protection, or a check that cannot
   pass for a reason outside the code**: do not resume into the same wall. Stop and
   report.
-- **`plan` step** (a dependency is missing or circular): fix the plan and resume.
+- **`plan` step**: fix the plan and resume.
 
-**Resume** with the same script and `resumeFromRunId`, and bump the stopped step in
-`args.retry` — key `"<unit id>:<step>"`, value the attempt count (steps: `implement`,
-`review`, `fix`, `review-fixes`, `final-fix`, `merge`). Calls before that step are
-replayed from cache; the bumped step and everything after run live. Without the bump a
-stopped step would replay its cached "blocked" answer. At most two resumes per step.
+**Resume** by starting the workflow again from the same script with the same `args`,
+plus:
+
+- `prior`: the `units` array the stopped run returned. Units it merged are skipped; in a
+  stopped unit, steps that ended `done` are reused, and the stopped step and everything
+  after it run live.
+- `retry`: for each stopped step, key `"<unit id>:<step>"`, value its attempt count
+  (steps: `implement`, `review`, `fix`, `review-fixes`, `final-fix`, `merge`). The agent
+  is told it is a repeat and checks what the earlier attempt left. To re-run a step that
+  ended `done` (for example a review after a fix was pushed by hand), bump its key too.
+
+Do not use `resumeFromRunId`: units of one wave start their agents in no fixed order, so
+the cache may replay the wrong calls or re-run a finished unit. At most two resumes per
+step.
 
 ## 6. After the merges
 
