@@ -77,19 +77,38 @@ worktrees are cut from it. If it is not, say so and stop.
 Decide the units — one unit is one pull request. Write the plan for yourself; it becomes
 the workflow's `args`.
 
-**Default: one unit.** Split only when one of these holds, and name which one:
+**Default: one unit.** If the document already divides the work into pull requests or
+stages, follow it. Otherwise split only for one of these reasons, and name it, with the
+place in the document that shows it:
 
-- the document itself defines stages that must land separately (a schema change before
-  the code that needs it, an API before its callers);
-- the change is too large to review well as one diff — a rough sign is more than ~800
-  changed lines that fall into parts a reviewer can judge on their own;
-- parts are independent and gain real time by running in parallel.
+1. **One part must be on the base before another can be built or checked.** A schema
+   change before the code that reads it; a contract or API before its callers; a new
+   version of a tool before the code that relies on it. This is a real order of
+   landing, not a convenience.
+2. **The parts have value of their own and must be revertible on their own.** Each
+   delivers a result the user can see and check by itself, and reverting one must not
+   take the other with it — for example, a risky change next to a safe one.
+3. **The parts carry different risk.** A mechanical change (a rename, a move, a
+   reformat) next to a change of behaviour. Together, the behaviour change is lost in
+   the noise of the mechanical one, and the reviewer cannot judge it properly. Size is
+   not the problem; the mix is.
 
-Never split just to have smaller pieces: every unit costs 4–6 agents and a merge.
+**Every unit must pass this test**, or it is not a unit — merge it back:
 
-**Order.** Units that change the same files depend on each other: `dependsOn` the earlier
-one, so each starts from the base *after* the earlier merge. Independent units have no
-`dependsOn` and run in the same wave. No stacked branches.
+- it has its own goal, stated in one sentence from the document;
+- with only this unit merged, the base is whole: checks pass, nothing is half-done, no
+  code waits for a later pull request to become used;
+- its acceptance can be checked without the other units;
+- a reviewer can judge it without reading the other units.
+
+**Not reasons to split:** the size of the diff or the number of files (an agent reviews
+a large diff well); "cleaner"; layers of one feature (back end and UI of the same
+behaviour — neither half can be checked alone, unless reason 1 applies); running in
+parallel by itself. When in doubt, one unit: every unit costs 4–6 agents and a merge.
+
+**Order.** A unit that needs another (reason 1) or changes the same files `dependsOn`
+it, so it starts from the base *after* that merge. Units split for other reasons that
+touch different files have no `dependsOn` and run in the same wave. No stacked branches.
 
 For each unit: `id` (short, `a-z0-9-`), `title`, `scope` (which sections or items of the
 document it covers — precise enough that a reviewer can call a missing item a finding),
