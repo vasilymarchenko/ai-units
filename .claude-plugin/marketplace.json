@@ -28,6 +28,13 @@
       "source": "./claude/plugins/vaults/vam-vault-kb",
       "category": "productivity",
       "version": "0.1.1"
+    },
+    {
+      "name": "vam-harness",
+      "description": "Harness automation — take a ready task document to merged pull requests: plan, implement, review, fix, review the fixes, fix, merge, through a Workflow with no one watching.",
+      "source": "./claude/plugins/vam-harness",
+      "category": "productivity",
+      "version": "0.1.0"
     }
   ]
 }

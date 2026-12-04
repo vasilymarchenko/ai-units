@@ -1,0 +1,240 @@
+---
+name: deliver
+description: Take a ready task document to merged pull requests with no one watching — decide whether to split it, run implement → review → fix → review of the fixes → final fix for every part through a Workflow, and merge. Questions only at the start. Use when the user hands over a finished task or plan document and says "deliver this", "take it to merge", "run it end to end", "implement, review and merge", or invokes /vam-harness:deliver.
+disable-model-invocation: true
+argument-hint: "<path to the task document>"
+---
+
+# Deliver
+
+Take one task document to merged pull requests. The user is present **only at the
+start**: everything that needs them is asked in one block before any work begins.
+After that, nobody answers — decide by the document and the repository's own rules.
+
+This session is the **supervisor**. It reads the document, plans, asks once, starts a
+Workflow that does the work, handles stops, and reports. It writes no product code.
+
+## What the input must be
+
+A **finished** task document: it has been discussed and its decisions are made. Not
+an idea and not a ticket title. It must say, in any form:
+
+- the goal, and what is in and out of scope;
+- what "done" looks like — acceptance criteria;
+- how to see that it works (a command, a page, a scenario), unless the checks cover it.
+
+If one of these is missing, that is a question for the start (step 3), not a reason to
+guess.
+
+## Fixed rules
+
+- **Phases, for every pull request, in this order:** implement → review → fix → review
+  of the fixes → final fix → merge. A review that finds nothing skips the fix after it.
+  The final fix is the last step before the merge: its result is **not** reviewed again.
+- **Models:** implementation, fixes and merge — Opus, medium effort. Reviews — Opus,
+  high effort. This session must run on Opus or higher.
+- **Reviews** use the built-in `code-review` skill at `high`, and post their findings as
+  comments on the pull request. The review of the fixes looks only at the fix diff and at
+  whether each earlier comment was really addressed.
+- **This session merges** (through the workflow's merge step). The user's request to
+  deliver is the approval for merging every pull request of this run — and only those.
+- **Fewest agents that do the job.** One pull request unless step 2 gives a reason to
+  split.
+- **The user's checkout is not touched** until everything is merged. Every agent works
+  in its own git worktree. In a repository whose tools or hooks run from the checkout,
+  a half-edited checkout breaks live sessions.
+- **No force-push, no rewritten history.** A branch is brought up to date by merging the
+  base into it.
+- **No workarounds.** A refused permission, a failed sign-in, a host that rejects this
+  machine: stop, wait or report — never route around it.
+- **The repository's rules win** over this skill where they differ (commit format,
+  versioning, what may be installed or published).
+
+## 1. Intake and preflight
+
+Run from a session **whose working folder is the target repository** — the workflow's
+worktrees are cut from it. If it is not, say so and stop.
+
+1. Read the task document in full. Read the repository's `CLAUDE.md` (and what it
+   points to), `README`, and `git log --oneline -15` for conventions: commit message
+   style, version bumps, the merge method used so far. The workflow merges with merge
+   commits or squash; a repository that rebase-merges gets squash (a branch brought up
+   to date by a merge commit may not rebase cleanly).
+2. Find the **checks**: the commands that must pass before a push (from the document,
+   `CLAUDE.md`, `package.json`, a `tests/` script, CI config). Run them once on the base
+   branch. A check that already fails on the base is a question for step 3.
+3. Preflight, all at once:
+   - `git fetch origin`; the base branch exists; the working folder is clean enough to
+     cut worktrees from.
+   - `gh auth status` shows a sign-in for the repository's host; `gh repo view <slug>
+     --json viewerPermission` is `WRITE` or higher; `git ls-remote origin` works.
+   - **No permission prompts on the way.** An agent's command that waits for a prompt
+     hangs the run for as long as the user is away, and the workflow never returns. The
+     agents run `git push`, `gh pr create`, `gh pr comment`, `gh api` (GET and POST),
+     `gh pr merge` and the checks. They must go through without a prompt: the session's
+     permission mode lets them run (auto mode, or a mode that skips prompts), or the
+     `permissions.allow` rules in the user's and the project's `settings.json` cover
+     them. If you cannot tell that they do, it is a question for step 3.
+   - The Workflow tool is available. Note how many agents the plan needs (step 2); if it
+     is more than the session's workflow size guideline, say so at step 3 so the user can
+     raise it ("Dynamic workflow size" in the app's config) before leaving.
+   - If the app offers a keep-awake tool (`request_keep_awake`), plan to turn it on in
+     step 4: the run outlives the user's attention.
+
+## 2. Plan
+
+Decide the units — one unit is one pull request. Write the plan for yourself; it becomes
+the workflow's `args`.
+
+**Default: one unit.** If the document already divides the work into pull requests or
+stages, follow it. Otherwise split only for one of these reasons, and name it, with the
+place in the document that shows it:
+
+1. **One part must be on the base before another can be built or checked.** A schema
+   change before the code that reads it; a contract or API before its callers; a new
+   version of a tool before the code that relies on it. This is a real order of
+   landing, not a convenience.
+2. **The parts have value of their own and must be revertible on their own.** Each
+   delivers a result the user can see and check by itself, and reverting one must not
+   take the other with it — for example, a risky change next to a safe one.
+3. **The parts carry different risk.** A mechanical change (a rename, a move, a
+   reformat) next to a change of behaviour. Together, the behaviour change is lost in
+   the noise of the mechanical one, and the reviewer cannot judge it properly. Size is
+   not the problem; the mix is.
+
+**Every unit must pass this test**, or it is not a unit — merge it back:
+
+- it has its own goal, stated in one sentence from the document;
+- with only this unit merged, the base is whole: checks pass, nothing is half-done, no
+  code waits for a later pull request to become used;
+- its acceptance can be checked without the other units;
+- a reviewer can judge it without reading the other units.
+
+**Not reasons to split:** the size of the diff or the number of files (an agent reviews
+a large diff well); "cleaner"; layers of one feature (back end and UI of the same
+behaviour — neither half can be checked alone, unless reason 1 applies); running in
+parallel by itself. When in doubt, one unit: every unit costs 4–6 agents and a merge.
+
+**Order.** A unit that needs another (reason 1) or changes the same files `dependsOn`
+it, so it starts from the base *after* that merge. Units split for other reasons that
+touch different files have no `dependsOn` and run in the same wave. No stacked branches.
+
+For each unit: `id` (short, `a-z0-9-`), `title`, `scope` (which sections or items of the
+document it covers — precise enough that a reviewer can call a missing item a finding),
+`branch` (follow the repository's naming; otherwise `deliver/<id>`), `dependsOn`.
+
+Count the agents: per unit up to 6 (implement, review, fix, review of the fixes, final
+fix, merge).
+
+## 3. Ask once
+
+Collect **every** open question into one message (`AskUserQuestion`, at most four
+questions; put a recommended option first). Typical ones:
+
+- the document lacks acceptance criteria, scope or a way to verify;
+- a check fails on the base branch;
+- after the merges: anything the repository does next that needs a yes — install,
+  release, publish, deploy, a version bump the docs leave open — when the document does
+  not already say;
+- a split that the document could be read either way on;
+- the commands the agents need may stop on a permission prompt (step 1) — the user
+  switches the permission mode or adds allow rules before leaving;
+- the workflow size from step 1.
+
+Show the plan in a few lines with it: the units, their order, the agent count. If
+nothing is open, show the plan and go on without asking.
+
+Then say plainly: **"From here on I will not ask anything."** — and keep to it.
+
+## 4. Run
+
+Turn on keep-awake if available. Start the workflow from this skill's script (the path is
+under this skill's base directory, shown when the skill loads):
+
+```
+Workflow({
+  scriptPath: "<skill base>/references/deliver.workflow.js",
+  args: {
+    docPath:     "<absolute path of the task document>",
+    repo:        { slug: "<host>/<owner>/<name>", base: "<base branch>", mainCheckout: "<absolute path of this checkout>" },
+    checks:      ["<command>", "..."],
+    acceptance:  "<how to see it working, from the document; empty if only the checks>",
+    conventions: "<one paragraph: commit style, version bumps, PR body rules, anything the agents must follow>",
+    mergeMethod: "merge" | "squash",
+    units:       [{ id, title, scope, branch, dependsOn: [] }],
+    retry:       {},
+    prior:       []
+  }
+})
+```
+
+Pass `args` as a JSON object, not a string. The workflow checks the plan first (ids,
+dependencies, cycles, the repository fields) and stops with step `plan` before any agent
+runs if something is wrong. It runs in the background; you are notified when it ends. Do
+not poll it.
+
+## 5. Supervise stops
+
+The workflow returns `{status: "merged" | "stopped", stops: [{unit, step, status,
+reason}], merged, notStarted, units}`. A wave runs to its end, so several units can stop
+in one run. On `stopped`, handle **every** entry of `stops`, reading that unit's results:
+
+- **Outside blocker** (network, a host rejecting this machine, sign-in expired): wait for
+  it in the background with a bounded loop — for example
+  `until gh api --hostname <host> user >/dev/null 2>&1; do sleep 60; done` with a time
+  limit of a few hours — then resume.
+- **An agent failed or died** (a flaky tool, a timeout), or step `unknown` (the script
+  failed inside the unit; read the run's `journal.jsonl`): resume once.
+- **The merge step was refused by a permission check.** The user's approval lives in
+  this session, and a permission check may not accept it from an agent. Run the merge
+  here once, exactly as the step would: `gh pr merge <number> -R <slug> --<mergeMethod>`,
+  then `git push origin --delete <branch>`. If it goes through, resume (the merge step
+  sees the PR merged and returns done). If it is refused here too, stop and report.
+- **A refused permission of any other step, branch protection, or a check that cannot
+  pass for a reason outside the code**: do not resume into the same wall. Stop and
+  report.
+- **`plan` step**: fix the plan and resume.
+
+**Resume** by starting the workflow again from the same script with the same `args`,
+plus:
+
+- `prior`: the `units` array the stopped run returned. Units it merged are skipped; in a
+  stopped unit, steps that ended `done` are reused, and the stopped step and everything
+  after it run live.
+- `retry`: for each stopped step, key `"<unit id>:<step>"`, value its attempt count
+  (steps: `implement`, `review`, `fix`, `review-fixes`, `final-fix`, `merge`). The agent
+  is told it is a repeat and checks what the earlier attempt left. To re-run a step that
+  ended `done` (for example a review after a fix was pushed by hand), bump its key too.
+
+Do not use `resumeFromRunId`: units of one wave start their agents in no fixed order, so
+the cache may replay the wrong calls or re-run a finished unit. At most two resumes per
+step.
+
+## 6. After the merges
+
+Run only what step 3 settled (or the document said). These run in the user's checkout,
+now that everything is merged: `git pull --ff-only` on the base branch first. Anything
+not settled is listed in the report as not done, never done on a guess.
+
+## 7. Report
+
+The user was away; the report is what they read first. In the user's language:
+
+- **Outcome:** merged pull requests with links, or where it stopped and why.
+- **Per unit, one line:** review findings (Important / Nit) of each review round, what was
+  declined and why.
+- **Decisions taken alone** by the agents (from their results).
+- **Not verified:** acceptance steps that could not run unattended, anything skipped.
+- **After the merges:** what ran, what is left to the user.
+
+If the app offers a push notification tool, send one line when the run ends — merged or
+stopped.
+
+## Known limits
+
+- One repository per run. A task that spans repositories is split by the user into one
+  document per repository.
+- Workflow agents are not separate sessions: the user cannot open and steer one. Progress
+  is visible in `/workflows`.
+- A fix agent starts without the implementer's context; it works from the pull request,
+  the diff and the comments.
