@@ -99,6 +99,28 @@ Adding one: the step-by-step is in
 
 No prerequisites.
 
+### `vam-harness`
+
+| Skill | Role |
+|---|---|
+| `deliver` | Take a ready task document to merged pull requests with no one watching. |
+
+`deliver` is the supervisor: it reads the document, decides whether to split it
+(one pull request unless there is a stated reason), asks every open question in
+one block at the start, then runs
+[`deliver.workflow.js`](plugins/vam-harness/skills/deliver/references/deliver.workflow.js).
+For each pull request the workflow runs implement → review → fix → review of the
+fixes → final fix → merge, each agent in its own worktree. Implementation, fixes
+and merges run on Opus at medium effort; reviews use the built-in `code-review`
+skill at `high`, on Opus at high effort, and post their findings as PR comments.
+The session stops a run on anything outside the code (sign-in, network, a refused
+permission) and resumes it from the stopped step.
+
+Invoked by name only (`/vam-harness:deliver <path>`): one run spends many agents.
+
+Prerequisites: `gh` signed in to the repository's host with write access, the
+Workflow tool, and a session on Opus started in the target repository.
+
 ## Configuring a machine
 
 Plugin `.mcp.json` files support `${VAR}` and `${VAR:-default}` expansion in

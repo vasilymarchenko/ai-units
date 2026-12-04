@@ -22,6 +22,7 @@ ai-units/
 │   └── plugins/
 │       ├── vam-knowledge/    # skills, vault-agnostic
 │       ├── vam-session/      # skills
+│       ├── vam-harness/      # skills + a Workflow script
 │       └── vaults/           # one connector plugin per vault
 │           └── vam-vault-kb/    # copy per vault; real ones need not be committed
 └── codex/                    # reserved for Codex / other harnesses
@@ -100,10 +101,12 @@ claude plugin marketplace add https://github.com/vasilymarchenko/ai-units.git
 claude plugin install vam-knowledge@vam-ai-units # the kb skills
 claude plugin install vam-vault-kb@vam-ai-units  # mounts the vault
 claude plugin install vam-session@vam-ai-units   # optional: handoffs
+claude plugin install vam-harness@vam-ai-units   # optional: task document → merged PRs
 ```
 
 `vam-knowledge` carries no vault of its own, so the first two are a pair — skills
-alone have nothing to read. `vam-session` is independent and needs no vault.
+alone have nothing to read. `vam-session` and `vam-harness` are independent and
+need no vault.
 
 For a second vault, copy the connector rather than installing the template
 twice: [vaults.md](claude/plugins/vam-knowledge/references/vaults.md#adding-a-vault).
@@ -159,6 +162,7 @@ skills have never written to is simply empty, and that is correct.
 | "what do I know about packages" | `vam-knowledge:recall` |
 | "did I ever do something like this" | `vam-knowledge:recall` |
 | "hand this off" | `vam-session:handoff` |
+| `/vam-harness:deliver <task.md>` | `vam-harness:deliver` (by name only) |
 
 Skills trigger from intent, so invoking them by name is optional.
 
@@ -211,6 +215,7 @@ Either way the value lives in the connector plugin, so the choice is per vault.
 |---|---|---|---|
 | `vam-knowledge` | skills | `save`, `recall` | a vault connector below |
 | `vam-session` | skills | `handoff` | nothing |
+| `vam-harness` | skills | `deliver` | `gh` signed in, the Workflow tool, an Opus session |
 | `vam-vault-kb` | connector | the `obsidian-kb` MCP server; copy it per extra vault | `npx`, `VAM_VAULT_KB` |
 
 ### Skills and vaults are separate units

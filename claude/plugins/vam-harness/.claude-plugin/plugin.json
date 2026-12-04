@@ -1,0 +1,13 @@
+{
+  "name": "vam-harness",
+  "description": "Harness automation — take a ready task document to merged pull requests: plan, implement, review, fix, review the fixes, fix, merge, through a Workflow with no one watching.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Vasyl Marchenko",
+    "email": "vasily.a.marchenko@gmail.com"
+  },
+  "homepage": "https://github.com/vasilymarchenko/ai-units",
+  "repository": "https://github.com/vasilymarchenko/ai-units",
+  "license": "MIT",
+  "keywords": ["workflow", "pull-request", "review", "delivery"]
+}
