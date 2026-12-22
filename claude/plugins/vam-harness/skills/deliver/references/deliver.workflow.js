@@ -125,7 +125,7 @@ const MERGE_OUT = {
   type: 'object',
   properties: {
     status: { type: 'string', enum: STATUS },
-    mergeSha: { type: 'string' },
+    mergeSha: { type: 'string', description: 'the merge commit on the base branch; required when done' },
     conflicts: { type: 'string', description: 'files that conflicted and how they were resolved; empty if none' },
     reason: { type: 'string' },
   },
@@ -289,11 +289,12 @@ async function merge(unit, pr) {
   return agent(`${common(unit)}
 
 Your step: MERGE pull request ${pr.prUrl}. The user who started this pipeline asked for every finished PR of it to be merged without asking again.
-1. \`gh pr view ${pr.prNumber} ${R} --json state,mergeable,mergeStateStatus\`. Already merged → go to step 4.
-2. Behind or conflicting with ${A.repo.base}: \`gh pr checkout ${pr.prNumber} ${R} --detach\` in your worktree, \`git merge origin/${A.repo.base}\`, resolve conflicts keeping the intent of both sides, run every check, push (\`git push origin HEAD:refs/heads/${unit.branch}\`). If a resolution changed behaviour (not only text), say how in a PR comment.
+1. \`gh pr view ${pr.prNumber} ${R} --json state,mergeable\`. Already merged → go to step 4.
+2. \`git fetch origin\`, then \`gh pr checkout ${pr.prNumber} ${R} --detach\` in your worktree. The branch is up to date when \`git merge-base --is-ancestor origin/${A.repo.base} HEAD\` succeeds; do not judge this by the host's merge state, which can call a branch that is behind clean. Not up to date: \`git merge origin/${A.repo.base}\`, resolve conflicts keeping the intent of both sides, run every check, push (\`git push origin HEAD:refs/heads/${unit.branch}\`). If a resolution changed behaviour (not only text), say how in a PR comment.
 3. Merge: \`gh pr merge ${pr.prNumber} ${R} --${A.mergeMethod}\`, without --delete-branch (it also deletes a local branch, which another worktree may hold). If the host runs required checks, wait for them first; a failed check is yours to fix as in step 2.
-4. Delete the remote branch: \`git push origin --delete ${unit.branch}\`. "Remote ref does not exist" means the host already deleted it — fine. Return the merge commit.
-5. If the merge is refused by a permission check or branch protection, do not try another way: return "blocked" with the exact message.${attempt(unit, 'merge')}`,
+4. Confirm the merge: \`gh pr view ${pr.prNumber} ${R} --json state,mergeCommit\`. The merge command can succeed when the PR is only queued, so wait until the state is MERGED, for at most 30 minutes. Still not merged → do not delete the branch (that closes a queued PR unmerged) and return "blocked" with the state you see.
+5. Only when the state is MERGED, delete the remote branch: \`git push origin --delete ${unit.branch}\`. "Remote ref does not exist" means the host already deleted it — fine. Return the merge commit from step 4 as mergeSha.
+6. If the merge is refused by a permission check or branch protection, do not try another way: return "blocked" with the exact message.${attempt(unit, 'merge')}`,
     { ...IMPL, label: `merge:${unit.id}`, phase: 'Merge', isolation: 'worktree', schema: MERGE_OUT })
 }
 
@@ -362,6 +363,7 @@ async function runUnit(unit) {
   const m = await step('merge', 'merge', () => merge(unit, pr))
   out.merge = m
   if (!m || m.status !== 'done') return { ...out, stop: stopped(unit, 'merge', m) }
+  if (!m.mergeSha) return { ...out, stop: stopped(unit, 'merge', m, 'the step returned done without a merge commit') }
   out.merged = true
   return out
 }

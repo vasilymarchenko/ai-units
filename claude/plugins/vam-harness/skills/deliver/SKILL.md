@@ -196,7 +196,8 @@ in one run. On `stopped`, handle **every** entry of `stops`, reading that unit's
 - **The merge step was refused by a permission check.** The user's approval lives in
   this session, and a permission check may not accept it from an agent. Run the merge
   here once, exactly as the step would: `gh pr merge <number> -R <slug> --<mergeMethod>`,
-  then `git push origin --delete <branch>`. If it goes through, resume (the merge step
+  then, only when `gh pr view <number> -R <slug> --json state` says MERGED,
+  `git push origin --delete <branch>`. If it goes through, resume (the merge step
   sees the PR merged and returns done). If it is refused here too, stop and report.
 - **A refused permission of any other step, branch protection, or a check that cannot
   pass for a reason outside the code**: do not resume into the same wall. Stop and

@@ -120,6 +120,22 @@ test('prior and retry: a done review is reused, the stopped step runs again', as
   assert.match(again.calls[0].prompt, /\[11\]/)
 })
 
+test('a merge without a merge commit is not a merge', async () => {
+  const { out } = await run({ review: result([]), merge: { status: 'done' } })
+  assert.equal(out.status, 'stopped')
+  assert.deepEqual(out.merged, [])
+  assert.deepEqual(out.stops, [{ unit: 'one', step: 'merge', status: 'failed', reason: 'the step returned done without a merge commit' }])
+})
+
+test('the merge step fetches the base first and deletes the branch only after MERGED', async () => {
+  const { calls } = await run({ review: result([]) })
+  const { prompt } = calls.at(-1)
+  const step = prompt.slice(prompt.indexOf('Your step: MERGE'))
+  const at = text => { const i = step.indexOf(text); assert.ok(i >= 0, text); return i }
+  assert.ok(at('git fetch origin') < at('git merge origin/main'))
+  assert.ok(at('until the state is MERGED') < at('git push origin --delete'))
+})
+
 test('the review steps have no schema and ask for the Nits', async () => {
   const { calls } = await run({ review: result([important]), 'review-fixes': result([]) })
   for (const { step, prompt, opts } of calls) {
