@@ -68,7 +68,7 @@ const REVIEW_BLOCK = `End your final message with exactly one fenced block, in t
 \`\`\`
 - "status": "done", "blocked" or "failed". For the last two, "reason" is the exact cause.
 - "reportReceived": true only when the skill gave you its report (an empty list of findings is a report), or when you return a review that an earlier attempt of this step posted, or when your step told you to skip the skill.
-- "findings": one entry for every comment you posted; "severity" is "important", "nit" or "pre_existing"; "commentId" is the numeric id of its comment. [] means that the review found nothing.`
+- "findings": one entry for every finding you had to post, also one that you could not post; "severity" is "important", "nit" or "pre_existing"; "commentId" is the numeric id of its comment, or null when there is none. [] means that the review found nothing.`
 
 // Turns the final text of a review agent into a step result: { status, reviewedSha, important,
 // nits, commentIds, summary, reason }. Anything that is not a complete review is "failed",
@@ -272,16 +272,17 @@ Do not merge.${attempt(unit, step)}`,
 
 async function reviewFixes(unit, pr, rev, fixed) {
   const from = rev.reviewedSha || pr.headSha
-  const range = `${from || '<first reviewed commit>'}..HEAD`
+  const range = `${from || '<first reviewed commit>'}..${fixed.headSha || '<PR head commit>'}`
   return parseReview(await agent(`${common(unit)}
 
 Your step: REVIEW ONLY THE FIXES on pull request ${pr.prUrl}.
 If you have no Skill tool, or the \`code-review\` skill is not available, do not review on your own: return status "failed" with that reason.
 The first review was about commit ${from || '(unknown: take the commit_id of the first review from the reviews list)'}; the fixes end at ${fixed.headSha || 'the PR head'}. Earlier review comments: ${JSON.stringify(rev.commentIds || [])} (\`${LIST}/pulls/${pr.prNumber}/comments\`, with the replies).
-1. \`gh pr checkout ${pr.prNumber} ${R} --detach\` in your worktree.
+1. \`gh pr checkout ${pr.prNumber} ${R} --detach\` in your worktree. If \`git rev-parse HEAD\` is not the last commit of the range below, end the range at HEAD's real commit id instead.
 2. The fix diff is \`git diff ${range}\`. If it is empty (every comment was declined), skip this step. Otherwise, in that worktree: ${runSkill(range)}
-   The target is the range, not the PR: the skill limits how many findings it returns, and findings on the rest of the PR would push out bugs that the fixes added. Keep only findings on lines changed in the range; the first review already covered the rest.
-3. For each earlier comment: is it really addressed, or is the reply's reason sound? One that is not is an Important finding.
+   The target is the range, not the PR: the skill limits how many findings it returns, and findings on the rest of the PR would push out bugs that the fixes added. Keep every finding, also one on a line that the fixes broke without changing it; drop only what an earlier comment already says.
+   The skill calls a bug pre_existing when it is older than the range. Here Pre-existing means older than the PR: a bug that the PR itself added (\`git diff origin/${A.repo.base}...HEAD\`) is Important or Nit.
+3. For each earlier comment: is it really addressed, or is the reply's reason sound? One that is not is an Important finding. Skip the Pre-existing comments: they are left unfixed on purpose.
 4. Post what you kept ${postFindings(pr)}
 Do not change code, do not approve, do not merge.
 

@@ -34,8 +34,8 @@ guess.
 - **Models:** implementation, fixes and merge — Opus, medium effort. Reviews — Opus,
   high effort. This session must run on Opus or higher.
 - **Reviews** use the built-in `code-review` skill at `high`, and post every finding, Nits
-  included, as a comment on the pull request. The review of the fixes looks only at the fix
-  diff and at whether each earlier comment was really addressed. A bug that was there before
+  included, as a comment on the pull request. The review of the fixes looks at what the
+  fixes changed or broke, and at whether each earlier comment was really addressed. A bug that was there before
   the change (Pre-existing) gets a comment too, but the pipeline does not fix it.
 - **A missing report is not a clean review.** When the report of `code-review` does not
   arrive, or a finding has no comment, the review step stops as `failed`.
@@ -79,7 +79,9 @@ worktrees are cut from it. If it is not, say so and stop.
      `permissions.allow` rules in the user's and the project's `settings.json` cover
      them. If you cannot tell that they do, it is a question for step 3.
    - The description of the `code-review` skill in this session names `--include-nits`. If it
-     does not, Claude Code is too old and the reviews would lose Nits: say so and stop.
+     does not, Claude Code is too old and the reviews would lose Nits: say so and stop. If
+     the session shows no description, `"${CLAUDE_CODE_EXECPATH:-claude}" --version` (in Bash)
+     must be 2.1.354 or later.
    - The Workflow tool is available. Note how many agents the plan needs (step 2); if it
      is more than the session's workflow size guideline, say so at step 3 so the user can
      raise it ("Dynamic workflow size" in the app's config) before leaving.
@@ -199,6 +201,9 @@ in one run. On `stopped`, handle **every** entry of `stops`, reading that unit's
   then, only when `gh pr view <number> -R <slug> --json state` says MERGED,
   `git push origin --delete <branch>`. If it goes through, resume (the merge step
   sees the PR merged and returns done). If it is refused here too, stop and report.
+- **The merge step is blocked because the PR is still queued:** wait in the background until
+  `gh pr view <number> -R <slug> --json state` says MERGED, with a time limit of a few
+  hours, then resume. The queue dropped the PR → stop and report.
 - **A refused permission of any other step, branch protection, or a check that cannot
   pass for a reason outside the code**: do not resume into the same wall. Stop and
   report.

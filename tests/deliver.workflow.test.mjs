@@ -154,7 +154,7 @@ test('the review steps have no schema, ask for the Nits, and take the right targ
   for (const { step, prompt, opts } of calls) {
     if (!step.startsWith('review')) { assert.ok(opts.schema, step); continue }
     assert.equal(opts.schema, undefined, step)
-    const target = step === 'review' ? OTHER_STEPS.implement.prUrl : `${SHA}..HEAD`
+    const target = step === 'review' ? OTHER_STEPS.implement.prUrl : `${SHA}..${OTHER_STEPS.fix.headSha}`
     assert.ok(prompt.includes(`\`high ${target} --include-nits --include-pre-existing\``), step)
   }
 })
