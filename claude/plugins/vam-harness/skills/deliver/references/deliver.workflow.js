@@ -67,7 +67,7 @@ const REVIEW_BLOCK = `End your final message with exactly one fenced block, in t
 }
 \`\`\`
 - "status": "done", "blocked" or "failed". For the last two, "reason" is the exact cause.
-- "reportReceived": true only when the skill gave you its report (an empty list of findings is a report), or when you return a review that an earlier attempt of this step posted.
+- "reportReceived": true only when the skill gave you its report (an empty list of findings is a report), or when you return a review that an earlier attempt of this step posted, or when your step told you to skip the skill.
 - "findings": one entry for every comment you posted; "severity" is "important", "nit" or "pre_existing"; "commentId" is the numeric id of its comment. [] means that the review found nothing.`
 
 // Turns the final text of a review agent into a step result: { status, reviewedSha, important,
@@ -229,8 +229,8 @@ Do not merge. Return the PR URL, its number and the head commit.${attempt(unit, 
 // The parts that both review steps share. Without the two --include flags the skill leaves Nits
 // and Pre-existing findings out of its report. The step agent posts, not the skill (--comment):
 // then one agent knows every finding and the id of its comment.
-function runSkill(pr) {
-  return `Invoke the built-in \`code-review\` skill (Skill tool) with args: \`high ${pr.prUrl} --include-nits --include-pre-existing\`. Do not add --comment: you post the findings yourself.
+function runSkill(target) {
+  return `Invoke the built-in \`code-review\` skill (Skill tool) with args: \`high ${target} --include-nits --include-pre-existing\`. Do not add --comment: you post the findings yourself.
    The skill must give you its report: a list of findings, or a statement that it found nothing. If it gives you no report (for example "ended without a final reply"), stop: post nothing and return status "failed" with its exact message. Do not review on your own instead, do not rebuild the findings from comments on the pull request, and never treat a missing report as a clean review.`
 }
 
@@ -243,7 +243,7 @@ async function review(unit, pr) {
 
 Your step: REVIEW pull request ${pr.prUrl} and post the findings on it as comments.
 If you have no Skill tool, or the \`code-review\` skill is not available, do not review on your own: return status "failed" with that reason.
-1. ${runSkill(pr)}
+1. ${runSkill(pr.prUrl)}
    Only if the skill says that it could not read the PR from this host, run it once more on a local checkout: \`gh pr checkout ${pr.prNumber} ${R} --detach\` in your worktree, then the same args with \`origin/${A.repo.base}...HEAD\` in place of the URL. Still no report → "failed", as above.
 2. Also compare the PR with this unit's scope in the task document: a missing or wrongly built item is an Important finding.
 3. Post every finding of steps 1 and 2 ${postFindings(pr)}
@@ -269,14 +269,15 @@ Do not merge.${attempt(unit, step)}`,
 
 async function reviewFixes(unit, pr, rev, fixed) {
   const from = rev.reviewedSha || pr.headSha
+  const range = `${from || '<first reviewed commit>'}..HEAD`
   return parseReview(await agent(`${common(unit)}
 
 Your step: REVIEW ONLY THE FIXES on pull request ${pr.prUrl}.
 If you have no Skill tool, or the \`code-review\` skill is not available, do not review on your own: return status "failed" with that reason.
 The first review was about commit ${from || '(unknown: take the commit_id of the first review from the reviews list)'}; the fixes end at ${fixed.headSha || 'the PR head'}. Earlier review comments: ${JSON.stringify(rev.commentIds || [])} (\`${LIST}/pulls/${pr.prNumber}/comments\`, with the replies).
 1. \`gh pr checkout ${pr.prNumber} ${R} --detach\` in your worktree.
-2. ${runSkill(pr)}
-   Keep only findings on lines changed in \`git diff ${from || '<first reviewed commit>'}..HEAD\`; drop the rest — the first review already covered them.
+2. The fix diff is \`git diff ${range}\`. If it is empty (every comment was declined), skip this step. Otherwise, in that worktree: ${runSkill(range)}
+   The target is the range, not the PR: the skill limits how many findings it returns, and findings on the rest of the PR would push out bugs that the fixes added. Keep only findings on lines changed in the range; the first review already covered the rest.
 3. For each earlier comment: is it really addressed, or is the reply's reason sound? One that is not is an Important finding.
 4. Post what you kept ${postFindings(pr)}
 Do not change code, do not approve, do not merge.

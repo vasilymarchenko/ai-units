@@ -136,11 +136,12 @@ test('the merge step fetches the base first and deletes the branch only after ME
   assert.ok(at('until the state is MERGED') < at('git push origin --delete'))
 })
 
-test('the review steps have no schema and ask for the Nits', async () => {
+test('the review steps have no schema, ask for the Nits, and take the right target', async () => {
   const { calls } = await run({ review: result([important]), 'review-fixes': result([]) })
   for (const { step, prompt, opts } of calls) {
     if (!step.startsWith('review')) { assert.ok(opts.schema, step); continue }
     assert.equal(opts.schema, undefined, step)
-    assert.match(prompt, /`high \S+ --include-nits --include-pre-existing`/)
+    const target = step === 'review' ? OTHER_STEPS.implement.prUrl : `${SHA}..HEAD`
+    assert.ok(prompt.includes(`\`high ${target} --include-nits --include-pre-existing\``), step)
   }
 })
