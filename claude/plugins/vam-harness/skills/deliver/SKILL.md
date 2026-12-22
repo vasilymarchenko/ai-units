@@ -33,9 +33,13 @@ guess.
   The final fix is the last step before the merge: its result is **not** reviewed again.
 - **Models:** implementation, fixes and merge — Opus, medium effort. Reviews — Opus,
   high effort. This session must run on Opus or higher.
-- **Reviews** use the built-in `code-review` skill at `high`, and post their findings as
-  comments on the pull request. The review of the fixes looks only at the fix diff and at
-  whether each earlier comment was really addressed.
+- **Reviews** use the built-in `code-review` skill at `high`, and post every finding, Nits
+  included, as a comment on the pull request. The review of the fixes looks at what the
+  fixes changed or broke, and at whether each earlier comment was really addressed. A bug
+  that was there before the change (Pre-existing) gets a comment too, but the pipeline does
+  not fix it, unless a fix made it worse.
+- **A missing report is not a clean review.** When the report of `code-review` does not
+  arrive, or a finding has no comment, the review step stops as `failed`.
 - **This session merges** (through the workflow's merge step). The user's request to
   deliver is the approval for merging every pull request of this run — and only those.
 - **Fewest agents that do the job.** One pull request unless step 2 gives a reason to
@@ -75,6 +79,10 @@ worktrees are cut from it. If it is not, say so and stop.
      permission mode lets them run (auto mode, or a mode that skips prompts), or the
      `permissions.allow` rules in the user's and the project's `settings.json` cover
      them. If you cannot tell that they do, it is a question for step 3.
+   - The description of the `code-review` skill in this session names `--include-nits`. If it
+     does not, Claude Code is too old and the reviews would lose Nits: say so and stop. If
+     the session shows no description, `"${CLAUDE_CODE_EXECPATH:-claude}" --version` (in Bash)
+     must be 2.1.354 or later.
    - The Workflow tool is available. Note how many agents the plan needs (step 2); if it
      is more than the session's workflow size guideline, say so at step 3 so the user can
      raise it ("Dynamic workflow size" in the app's config) before leaving.
@@ -185,15 +193,25 @@ in one run. On `stopped`, handle **every** entry of `stops`, reading that unit's
   limit of a few hours — then resume.
 - **An agent failed or died** (a flaky tool, a timeout), or step `unknown` (the script
   failed inside the unit; read the run's `journal.jsonl`): resume once.
+- **A review step has no usable result** (the reason says that the report did not arrive, or
+  what is wrong with the result): resume once. If it stops the same way again, stop and
+  report. Do not review here instead, and do not patch the script to get past it.
 - **The merge step was refused by a permission check.** The user's approval lives in
   this session, and a permission check may not accept it from an agent. Run the merge
   here once, exactly as the step would: `gh pr merge <number> -R <slug> --<mergeMethod>`,
-  then `git push origin --delete <branch>`. If it goes through, resume (the merge step
+  then, only when `gh pr view <number> -R <slug> --json state` says MERGED,
+  `git push origin --delete <branch>`. If it goes through, resume (the merge step
   sees the PR merged and returns done). If it is refused here too, stop and report.
+- **The merge step is blocked because the PR is still queued:** wait in the background while
+  it is in the queue, with a time limit of a few hours. The state alone does not show that
+  the queue dropped the PR (it stays OPEN), so read both fields: `gh api graphql --hostname
+  <host> -f query='{repository(owner:"<owner>",name:"<name>"){pullRequest(number:<number>)
+  {state isInMergeQueue}}}'`. MERGED → resume. OPEN and not in the queue → stop and report.
 - **A refused permission of any other step, branch protection, or a check that cannot
   pass for a reason outside the code**: do not resume into the same wall. Stop and
   report.
-- **`plan` step**: fix the plan and resume.
+- **`plan` step**: fix the plan and resume. The result still holds the units you passed in
+  `prior`.
 
 **Resume** by starting the workflow again from the same script with the same `args`,
 plus:
@@ -222,7 +240,7 @@ The user was away; the report is what they read first. In the user's language:
 
 - **Outcome:** merged pull requests with links, or where it stopped and why.
 - **Per unit, one line:** review findings (Important / Nit) of each review round, what was
-  declined and why.
+  declined and why, and any Pre-existing findings, which are left to the user.
 - **Decisions taken alone** by the agents (from their results).
 - **Not verified:** acceptance steps that could not run unattended, anything skipped.
 - **After the merges:** what ran, what is left to the user.
@@ -236,5 +254,8 @@ stopped.
   document per repository.
 - Workflow agents are not separate sessions: the user cannot open and steer one. Progress
   is visible in `/workflows`.
+- The reviews need a Claude Code version whose `code-review` has `--include-nits` and
+  `--include-pre-existing`: 2.1.354 has them, 2.1.334 does not. At `high` the skill aims at no
+  more than 10 findings, so a review of a large pull request may leave some out.
 - A fix agent starts without the implementer's context; it works from the pull request,
   the diff and the comments.

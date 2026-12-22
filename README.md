@@ -25,6 +25,7 @@ ai-units/
 │       ├── vam-harness/      # skills + a Workflow script
 │       └── vaults/           # one connector plugin per vault
 │           └── vam-vault-kb/    # copy per vault; real ones need not be committed
+├── tests/                    # offline tests of the scripts, run with `node --test`
 └── codex/                    # reserved for Codex / other harnesses
 ```
 
@@ -215,7 +216,7 @@ Either way the value lives in the connector plugin, so the choice is per vault.
 |---|---|---|---|
 | `vam-knowledge` | skills | `save`, `recall` | a vault connector below |
 | `vam-session` | skills | `handoff` | nothing |
-| `vam-harness` | skills | `deliver` | `gh` signed in, the Workflow tool, an Opus session |
+| `vam-harness` | skills | `deliver` | `gh` signed in, the Workflow tool, an Opus session, Claude Code 2.1.354 or later |
 | `vam-vault-kb` | connector | the `obsidian-kb` MCP server; copy it per extra vault | `npx`, `VAM_VAULT_KB` |
 
 ### Skills and vaults are separate units

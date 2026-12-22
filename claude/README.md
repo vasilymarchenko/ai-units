@@ -119,7 +119,8 @@ permission) and resumes it from the stopped step.
 Invoked by name only (`/vam-harness:deliver <path>`): one run spends many agents.
 
 Prerequisites: `gh` signed in to the repository's host with write access, the
-Workflow tool, and a session on Opus started in the target repository.
+Workflow tool, Claude Code 2.1.354 or later (`code-review` needs
+`--include-nits`), and a session on Opus started in the target repository.
 
 ## Configuring a machine
 
