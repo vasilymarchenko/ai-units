@@ -120,6 +120,19 @@ test('prior and retry: a done review is reused, the stopped step runs again', as
   assert.match(again.calls[0].prompt, /\[11\]/)
 })
 
+test('a plan stop keeps the finished units of the earlier run', async () => {
+  const first = await run({ review: result([]) })
+  const second = await run({}, { prior: first.out.units, retry: { 'one:typo': 1 } })
+  assert.deepEqual(second.steps, [])
+  assert.equal(second.out.stops[0].step, 'plan')
+  assert.deepEqual(second.out.merged, ['one'])
+  assert.deepEqual(second.out.notStarted, [])
+  assert.deepEqual(second.out.units, first.out.units)
+  const third = await run({}, { prior: second.out.units })
+  assert.equal(third.out.status, 'merged')
+  assert.deepEqual(third.steps, [])
+})
+
 test('a merge without a merge commit is not a merge', async () => {
   const { out } = await run({ review: result([]), merge: { status: 'done' } })
   assert.equal(out.status, 'stopped')

@@ -202,7 +202,8 @@ in one run. On `stopped`, handle **every** entry of `stops`, reading that unit's
 - **A refused permission of any other step, branch protection, or a check that cannot
   pass for a reason outside the code**: do not resume into the same wall. Stop and
   report.
-- **`plan` step**: fix the plan and resume.
+- **`plan` step**: fix the plan and resume. The result still holds the units you passed in
+  `prior`.
 
 **Resume** by starting the workflow again from the same script with the same `args`,
 plus:

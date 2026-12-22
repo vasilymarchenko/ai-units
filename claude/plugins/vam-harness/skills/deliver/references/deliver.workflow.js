@@ -174,14 +174,17 @@ function planProblems() {
   return p
 }
 
+// A plan stop gives back what `prior` held, so the next re-run does not repeat finished work.
 const problems = planProblems()
 if (problems.length) {
+  const known = Object.values(prior)
+  const landed = known.filter(u => u.merged).map(u => u.id)
   return {
     status: 'stopped',
     stops: [{ unit: '', step: 'plan', status: 'failed', reason: problems.join('; ') }],
-    merged: [],
-    notStarted: units.map(u => u && u.id),
-    units: [],
+    merged: landed,
+    notStarted: units.map(u => u && u.id).filter(id => !prior[id]),
+    units: known,
   }
 }
 
