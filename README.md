@@ -25,6 +25,7 @@ ai-units/
 │       ├── vam-harness/      # skills + a Workflow script
 │       └── vaults/           # one connector plugin per vault
 │           └── vam-vault-kb/    # copy per vault; real ones need not be committed
+├── tests/                    # offline tests of the scripts, run with `node --test`
 └── codex/                    # reserved for Codex / other harnesses
 ```
 

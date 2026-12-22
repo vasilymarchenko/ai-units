@@ -1,0 +1,130 @@
+// Offline test of the deliver workflow script: a stub answers in place of the agents.
+// Run: node --test tests/deliver.workflow.test.mjs
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const FILE = new URL('../claude/plugins/vam-harness/skills/deliver/references/deliver.workflow.js', import.meta.url)
+const AsyncFunction = (async () => {}).constructor
+const script = new AsyncFunction('args', 'agent', 'parallel', 'log',
+  readFileSync(FILE, 'utf8').replace('export const meta', 'const meta'))
+
+const SHA = 'a'.repeat(40)
+const PLAN = {
+  docPath: '/tmp/task.md',
+  repo: { slug: 'example.com/owner/name', base: 'main', mainCheckout: '/tmp/name' },
+  mergeMethod: 'merge',
+  units: [{ id: 'one', title: 'One', scope: 'all of it', branch: 'deliver/one' }],
+}
+const OTHER_STEPS = {
+  implement: { status: 'done', prUrl: 'https://example.com/owner/name/pull/7', headSha: SHA },
+  fix: { status: 'done', headSha: 'b'.repeat(40) },
+  'final-fix': { status: 'done', headSha: 'c'.repeat(40) },
+  merge: { status: 'done', mergeSha: 'd'.repeat(40) },
+}
+
+const block = value => '```json\n' + JSON.stringify(value, null, 2) + '\n```'
+const result = (findings, more = {}) => block({ status: 'done', reportReceived: true, reviewedSha: SHA, findings, reason: '', ...more })
+const important = { severity: 'important', where: 'a.js:1', text: 'breaks', commentId: 11 }
+const nit = { severity: 'nit', where: 'a.js:2', text: 'a typo', commentId: 12 }
+const preExisting = { severity: 'pre_existing', where: 'b.js:3', text: 'an old bug', commentId: 13 }
+
+// Runs the script; `answers` maps a step to what its agent returns.
+async function run(answers, more = {}) {
+  const calls = []
+  const out = await script({ ...PLAN, ...more }, async (prompt, opts) => {
+    const step = opts.label.split(':')[0]
+    calls.push({ step, prompt, opts })
+    return step in answers ? answers[step] : OTHER_STEPS[step]
+  }, thunks => Promise.all(thunks.map(t => t())), () => {})
+  return { out, calls, steps: calls.map(c => c.step), unit: out.units[0] }
+}
+
+test('every finding is counted and reaches the fix step', async () => {
+  const { out, unit, calls, steps } = await run({ review: `The review is done.\n\n${result([important, nit, preExisting])}\n`, 'review-fixes': result([]) })
+  assert.equal(out.status, 'merged')
+  assert.deepEqual(steps, ['implement', 'review', 'fix', 'review-fixes', 'merge'])
+  assert.deepEqual(unit.review, {
+    status: 'done', reviewedSha: SHA, important: 1, nits: 1, commentIds: [11, 12, 13],
+    summary: 'Important: a.js:1 - breaks\nNit: a.js:2 - a typo\nPre-existing: b.js:3 - an old bug', reason: '',
+  })
+  assert.match(calls[2].prompt, /\[11,12,13\]/)
+})
+
+test('a finding of the fix review starts the final fix', async () => {
+  const { out, steps } = await run({ review: result([important]), 'review-fixes': result([nit]) })
+  assert.equal(out.status, 'merged')
+  assert.deepEqual(steps, ['implement', 'review', 'fix', 'review-fixes', 'final-fix', 'merge'])
+})
+
+test('a clean review goes straight to the merge', async () => {
+  const { out, steps } = await run({ review: result([]) })
+  assert.equal(out.status, 'merged')
+  assert.deepEqual(steps, ['implement', 'review', 'merge'])
+})
+
+test('the last block counts, with CRLF and with a fence quoted in a finding', async () => {
+  const skillReport = block([{ file: 'a.js', line: 1, severity: 'nit' }])
+  const quoted = { ...nit, text: 'the example\n```json\n{}\n```\nis wrong' }
+  const { out, unit } = await run({ review: `${skillReport}\n\n${result([quoted])}`.replace(/\n/g, '\r\n'), 'review-fixes': result([]) })
+  assert.equal(out.status, 'merged')
+  assert.equal(unit.review.nits, 1)
+})
+
+test('an unclosed block before the result does not hide it', async () => {
+  const { out, unit } = await run({ review: `The skill returned:\n\`\`\`json\n[\n  { "file": "a.js", "summary": "cut he\n\n${result([nit])}`, 'review-fixes': result([]) })
+  assert.equal(out.status, 'merged')
+  assert.equal(unit.review.nits, 1)
+})
+
+const UNUSABLE = {
+  'no block': ['NOTE: this skill ended without a final reply. No report is included.', /no fenced JSON block/],
+  'empty text': ['', /no fenced JSON block/],
+  'a cut result': [result([important]).slice(0, -10), /not closed/],
+  'broken JSON': ['```json\n{"status": "done",\n```', /does not parse/],
+  'a list, not a result': [block([important]), /not an object/],
+  'unknown status': [block({ status: 'ok' }), /unknown status/],
+  'the report did not arrive': [result([], { reportReceived: false }), /did not arrive/],
+  'nothing said about the report': [result([], { reportReceived: undefined }), /did not arrive/],
+  'no commit': [result([], { reviewedSha: '' }), /reviewedSha/],
+  'no findings field': [result(undefined), /findings is not a list/],
+  'unknown severity': [result([{ ...nit, severity: 'minor' }]), /unknown severity/],
+  'a finding without a comment': [result([important, { ...nit, commentId: null }]), /a\.js:2 has no comment/],
+}
+for (const [name, [text, reason]] of Object.entries(UNUSABLE)) {
+  for (const step of ['review', 'review-fixes']) {
+    test(`${step} stops: ${name}`, async () => {
+      const { out, steps } = await run({ review: result([important]), [step]: text })
+      assert.equal(out.status, 'stopped')
+      assert.equal(steps.at(-1), step)
+      assert.equal(out.stops[0].step, step)
+      assert.equal(out.stops[0].status, 'failed')
+      assert.match(out.stops[0].reason, reason)
+    })
+  }
+}
+
+test('a blocked review and a dead agent keep their own reason', async () => {
+  const blocked = await run({ review: block({ status: 'blocked', reason: 'sign-in expired' }) })
+  assert.deepEqual(blocked.out.stops, [{ unit: 'one', step: 'review', status: 'blocked', reason: 'sign-in expired' }])
+  const dead = await run({ review: null })
+  assert.match(dead.out.stops[0].reason, /died or was skipped/)
+})
+
+test('prior and retry: a done review is reused, the stopped step runs again', async () => {
+  const first = await run({ review: result([important]), 'review-fixes': 'no report' })
+  const again = await run({ 'review-fixes': result([]) }, { prior: first.out.units, retry: { 'one:review-fixes': 1 } })
+  assert.equal(again.out.status, 'merged')
+  assert.deepEqual(again.steps, ['review-fixes', 'merge'])
+  assert.match(again.calls[0].prompt, /Attempt 2/)
+  assert.match(again.calls[0].prompt, /\[11\]/)
+})
+
+test('the review steps have no schema and ask for the Nits', async () => {
+  const { calls } = await run({ review: result([important]), 'review-fixes': result([]) })
+  for (const { step, prompt, opts } of calls) {
+    if (!step.startsWith('review')) { assert.ok(opts.schema, step); continue }
+    assert.equal(opts.schema, undefined, step)
+    assert.match(prompt, /`high \S+ --include-nits --include-pre-existing`/)
+  }
+})
