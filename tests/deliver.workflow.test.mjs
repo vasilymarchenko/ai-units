@@ -116,7 +116,7 @@ test('prior and retry: a done review is reused, the stopped step runs again', as
   const again = await run({ 'review-fixes': result([]) }, { prior: first.out.units, retry: { 'one:review-fixes': 1 } })
   assert.equal(again.out.status, 'merged')
   assert.deepEqual(again.steps, ['review-fixes', 'merge'])
-  assert.match(again.calls[0].prompt, /Attempt 2/)
+  assert.match(again.calls[0].prompt, /Attempt 2.*no fenced JSON block/)
   assert.match(again.calls[0].prompt, /\[11\]/)
 })
 

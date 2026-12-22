@@ -35,8 +35,9 @@ guess.
   high effort. This session must run on Opus or higher.
 - **Reviews** use the built-in `code-review` skill at `high`, and post every finding, Nits
   included, as a comment on the pull request. The review of the fixes looks at what the
-  fixes changed or broke, and at whether each earlier comment was really addressed. A bug that was there before
-  the change (Pre-existing) gets a comment too, but the pipeline does not fix it.
+  fixes changed or broke, and at whether each earlier comment was really addressed. A bug
+  that was there before the change (Pre-existing) gets a comment too, but the pipeline does
+  not fix it, unless a fix made it worse.
 - **A missing report is not a clean review.** When the report of `code-review` does not
   arrive, or a finding has no comment, the review step stops as `failed`.
 - **This session merges** (through the workflow's merge step). The user's request to
@@ -201,9 +202,11 @@ in one run. On `stopped`, handle **every** entry of `stops`, reading that unit's
   then, only when `gh pr view <number> -R <slug> --json state` says MERGED,
   `git push origin --delete <branch>`. If it goes through, resume (the merge step
   sees the PR merged and returns done). If it is refused here too, stop and report.
-- **The merge step is blocked because the PR is still queued:** wait in the background until
-  `gh pr view <number> -R <slug> --json state` says MERGED, with a time limit of a few
-  hours, then resume. The queue dropped the PR → stop and report.
+- **The merge step is blocked because the PR is still queued:** wait in the background while
+  it is in the queue, with a time limit of a few hours. The state alone does not show that
+  the queue dropped the PR (it stays OPEN), so read both fields: `gh api graphql --hostname
+  <host> -f query='{repository(owner:"<owner>",name:"<name>"){pullRequest(number:<number>)
+  {state isInMergeQueue}}}'`. MERGED → resume. OPEN and not in the queue → stop and report.
 - **A refused permission of any other step, branch protection, or a check that cannot
   pass for a reason outside the code**: do not resume into the same wall. Stop and
   report.
