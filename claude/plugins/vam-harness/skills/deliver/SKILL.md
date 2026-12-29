@@ -171,9 +171,11 @@ questions; put a recommended option first). Typical ones:
 the block always includes one question that names the exact act: *merge the pull requests of
 this run, in `<slug>`, into `<base>`, with no human review?* Fill in the repository and the
 base. The question also says that "yes" may not be enough: auto mode can still refuse the
-merge, and then the run stops at the first pull request. Only the user's own rule settles it:
-`Bash(gh pr merge *)` in `permissions.allow` of their settings, which they can add now, before
-they leave. Options, with these words in them:
+merge. Then this session tries that merge once itself, and if it is refused too, the run ends
+after the units of the current wave, and the units that depend on them do not start. Only the
+user's own rule settles it: `Bash(gh pr merge *)` in `permissions.allow` of their settings,
+which they can add now, before they leave (the merge always runs in the Bash tool, so this
+rule covers it on Windows too). Options, with these words in them:
 
 - yes;
 - stop before the merge (nothing is started: no branch, no pull request, no review, because
@@ -227,7 +229,8 @@ outside the session's folders. Check the passed text before any agent runs:
 
 1. Pass the `script` without `args`. It stops at step `plan` and starts no agent. The tool
    saves the text to a file and returns its path.
-2. Compare the two: `diff --strip-trailing-cr <shipped script> <returned path>`. Only a
+2. Compare the two in Bash (in PowerShell `diff` is another command):
+   `diff --strip-trailing-cr <shipped script> <returned path>`. Only a
    missing line break at the end of the file is allowed. Any other difference, or a first
    start that did not stop at `plan`: do not repair the copy, stop and report.
 3. Start the run with `scriptPath` set to the returned path, with the real `args`. A
@@ -248,9 +251,18 @@ unit. A wave runs to its end, so several units can stop in one run. On `stopped`
   routes — for example `until git ls-remote origin HEAD >/dev/null 2>&1 && gh api --hostname
   <host> repos/<owner>/<name> >/dev/null 2>&1; do sleep 60; done` with a time limit of a few
   hours — then resume. Do not probe with the general `user` call: it can succeed while the
-  repository is still refused. For a rate limit, first wait for the reset time that the reason
-  names: the probes can succeed before it. When the reason names a commit that is not
-  pushed, leave the commit and its worktree as they are: the next attempt continues from it.
+  repository is still refused. When the reason names a commit that is not pushed,
+  leave the commit and its worktree as they are: the next attempt continues from it.
+- **A rate limit or an HTTP 5xx** is an outside blocker too, but the two probes are not enough:
+  they can succeed at once while the call that failed still fails. Before you resume:
+  - rate limit: wait until the reset time. Take it from the reason, or read
+    `gh api --hostname <host> rate_limit` (`core` for REST, `graphql` for most `gh pr`
+    commands, counted apart): where `remaining` is 0, wait until `reset`;
+  - no reset time (a secondary limit), or a 5xx: wait 15 minutes, and an hour if the same step
+    stops this way again;
+  - then run the loop above, with a probe of the kind of call that failed. For a `gh pr`
+    command add `gh api graphql --hostname <host> -f
+    query='{repository(owner:"<owner>",name:"<name>"){id}}'`.
 - **An agent failed or died** (a flaky tool, a timeout), or step `unknown` (the script
   failed inside the unit; read the run's `journal.jsonl`): resume once.
 - **A review step has no usable result** (the reason says that the report did not arrive, or
@@ -258,9 +270,11 @@ unit. A wave runs to its end, so several units can stop in one run. On `stopped`
   report. Do not review here instead, and do not patch the script to get past it.
 - **The merge step was refused by a permission check.** The user's approval lives in
   this session, and a permission check may not accept it from an agent. Run the merge
-  here once, exactly as the step would: `gh pr merge <number> -R <slug> --<mergeMethod>`,
-  then, only when `gh pr view <number> -R <slug> --json state` says MERGED,
-  `git push origin --delete <branch>`. If it goes through, resume (the merge step
+  here once, exactly as the step would, in the Bash tool and not in PowerShell (a `Bash(...)`
+  rule does not cover PowerShell): `gh pr merge <number> -R <slug> --<mergeMethod>
+  --match-head-commit <the head commit that the reason names>` (it names none: the `headRefOid` of
+  `gh pr view`), then, only when
+  `gh pr view <number> -R <slug> --json state` says MERGED, `git push origin --delete <branch>`. If it goes through, resume (the merge step
   sees the PR merged and returns done). If it is refused here too, stop and report.
 - **The merge step is blocked because the PR is still queued:** wait in the background while
   it is in the queue, with a time limit of a few hours. The state alone does not show that
@@ -280,7 +294,10 @@ new run id.
 - `prior`: the `units` array the stopped run returned. Units it merged are skipped; in a
   stopped unit, steps that ended `done` are reused, and the stopped step and everything
   after it run live.
-- `retry`: for each stopped step, key `"<unit id>:<step>"`, value its attempt count
+- `retry`: only the steps that stopped in the last run. Drop the key of a step that has ended
+  `done` since: a key makes its step run again, with the old reasons in its prompt. (After a
+  `plan` stop nothing ran, so keep the correct keys of that start.) For each stopped step,
+  key `"<unit id>:<step>"`, value its attempt count
   (steps: `implement`, `review`, `fix`, `review-fixes`, `final-fix`, `merge`). The agent
   is told it is a repeat and checks what the earlier attempt left. To re-run a step that
   ended `done` (for example a review after a fix was pushed by hand), bump its key too.
@@ -316,8 +333,8 @@ that ended `stopped` removes nothing: a worktree may hold a commit that is not p
    - every ignored file in it is build or dependency output, or identical to the same file
      in the user's checkout (Claude Code copies the files that `.worktreeinclude` lists).
      `git -C <path> status --porcelain --ignored` lists them with `!!`; look inside a folder
-     whose name does not say what it is, and compare the other files with `cmp`. Git does
-     not warn about ignored files when it removes a worktree.
+     whose name does not say what it is, and compare the other files with `cmp`, in
+     Bash. Git does not warn about ignored files when it removes a worktree.
 4. `git worktree remove <path>`, without `--force`, then `git branch -d <branch>` for its
    branch `worktree-<folder name>`, never `-D`. The branch of a worktree that stays, stays
    too. A locked worktree, or any refusal by git: leave it. No unlock, no second way, no

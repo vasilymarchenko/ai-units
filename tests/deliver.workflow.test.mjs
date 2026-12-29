@@ -188,6 +188,8 @@ test('every step waits out a short outage, and still stops at once on a refusal'
     assert.match(wait, /10-minute limit/, step)
     assert.match(wait, /HTTP 5xx/, step)
     assert.match(wait, /rate limit.*not a refused permission/, step)
+    assert.ok(wait.includes('`gh api --hostname example.com rate_limit`'), step)
+    assert.match(wait, /at least 60 seconds before each repeat, and double the pause/, step)
     const stop = rule('- Anything else outside the code')
     assert.match(stop, /expired sign-in, a refused permission, branch protection/, step)
     assert.match(stop, /do not wait.*stop at once.*"blocked"/, step)
@@ -208,6 +210,30 @@ test('a repeated step continues from a commit that was not pushed', async () => 
   assert.ok(note.includes('git switch --detach <id>'))
   assert.match(note, /do not redo the work/i)
   assert.ok(!calls[1].prompt.includes('(Attempt'), 'only the retried step gets the note')
+})
+
+test('a repeated step does not bring back work that is older than the remote branch', async () => {
+  const conflict = { status: 'blocked', reason: 'open conflicts; unfinished work in the worktree folder /tmp/wt-5' }
+  const first = await run({ review: result([]), merge: conflict })
+  const second = await run({ merge: null }, { prior: first.out.units, retry: { 'one:merge': 1 } })
+  const third = await run({}, { prior: second.out.units, retry: { 'one:merge': 2 } })
+  const note = third.calls[0].prompt.slice(third.calls[0].prompt.indexOf('(Attempt 3.'))
+  assert.ok(note.includes('/tmp/wt-5'))
+  assert.match(note, /only the newest counts/)
+  assert.ok(note.includes('`git -C <folder> merge-base --is-ancestor origin/deliver/one HEAD`'))
+  assert.match(note, /If a check fails.*do not use the old commit or anything from the folder/)
+  assert.match(note, /unfinished.*`git commit --amend`.*not pushed/)
+})
+
+test('the merge step pushes a commit that the host does not have, and merges only that head', async () => {
+  const { calls } = await run({ review: result([]) })
+  const { prompt } = calls.at(-1)
+  const step = prompt.slice(prompt.indexOf('Your step: MERGE'))
+  const at = text => { const i = step.indexOf(text); assert.ok(i >= 0, text); return i }
+  assert.ok(at('also when the branch was up to date, compare `git rev-parse HEAD`') < at('--json headRefOid'))
+  assert.ok(at('--json headRefOid') < at('git push origin HEAD:refs/heads/deliver/one'))
+  assert.ok(at('git push origin HEAD:refs/heads/deliver/one') < at('--match-head-commit'))
+  assert.match(step, /in the Bash tool and not in PowerShell.*`gh pr merge 7 /)
 })
 
 test('the id of an unpushed commit survives a retry whose agent died', async () => {
@@ -234,16 +260,37 @@ test('the reasons of another step do not reach a repeated step', async () => {
 const text = SKILL.replace(/\s+/g, ' ')
 const between = (from, to) => { const i = text.indexOf(from); const j = text.indexOf(to, i); assert.ok(i >= 0 && j > i, from); return text.slice(i, j) }
 
-test('the permission preflight names every git and gh command of the run', async () => {
-  const { calls } = await run({ review: result([important]), 'review-fixes': result([nit]) })
-  const listed = between('**No permission prompts on the way.**', '**Auto mode may still refuse the merge.**')
-  const named = [...[SKILL, ...calls.map(c => c.prompt)].join('\n').matchAll(/(?:`|until |&& )(git(?: -C \S+)? [a-z][a-z-]+|gh api|gh [a-z]+ [a-z]+)/g)]
+test('the permission preflight names every git and gh command of the actor that runs it', async () => {
+  const answers = { review: result([important]), 'review-fixes': result([nit]) }
+  const first = await run({ ...answers, merge: null })
+  const again = await run({}, { prior: first.out.units, retry: { 'one:merge': 1 } })
+  const both = between('- both: a shell loop', 'They must go through without a prompt')
+  const agents = between('- the agents: `git fetch`', '- you, in steps 4 to 6:') + both
+  const you = between('- you, in steps 4 to 6:', '- both: a shell loop') + both
+  const commands = from => [...from.matchAll(/(?:`|until |&& )(git(?: -C \S+)? [a-z][a-z-]+|gh api|gh [a-z]+ [a-z]+)/g)]
     .map(m => m[1].replace(/ -C \S+/, ''))
-  assert.ok(named.length > 20)
-  const beforeTheStart = ['gh auth status', 'gh repo view'] // the user is still there
-  const missing = [...new Set([...named, 'git add', 'git commit', 'sleep', 'cmp', 'diff'])]
-    .filter(c => !beforeTheStart.includes(c) && !listed.includes(`\`${c}\``))
-  assert.deepEqual(missing, [])
+  const missing = (named, listed) => [...new Set(named)].filter(c => !listed.includes(`\`${c}\``))
+  const inPrompts = commands([...first.calls, ...again.calls].map(c => c.prompt).join('\n'))
+  const inSteps = commands(between('## 4. Run', '## 7. Report'))
+  assert.ok(inPrompts.length > 20 && inSteps.length > 10)
+  assert.deepEqual(missing([...inPrompts, 'git add', 'git commit', 'sleep'], agents), [])
+  assert.deepEqual(missing([...inSteps, 'sleep', 'cmp', 'diff'], you), [])
+})
+
+test('the session waits out a rate limit or a 5xx before it resumes', () => {
+  const rule = between('- **A rate limit or an HTTP 5xx**', '- **An agent failed or died**')
+  assert.match(rule, /`gh api --hostname <host> rate_limit`.*`core`.*`graphql`/)
+  assert.match(rule, /wait 15 minutes/)
+  assert.match(rule, /the kind of call that failed.*`gh api graphql --hostname <host>/)
+})
+
+test('a resume retries only the steps that stopped in the last run', () => {
+  assert.match(between('- `retry`:', 'Do not use `resumeFromRunId`'), /only the steps that stopped in the last run\. Drop the key/)
+})
+
+test('the merge of the session runs in Bash, on the head that the step wanted', () => {
+  const rule = between('- **The merge step was refused by a permission check.**', '- **The merge step is blocked because')
+  assert.match(rule, /in the Bash tool.*`gh pr merge .*--match-head-commit/)
 })
 
 test('the fallback start compares the script before any agent runs', () => {
@@ -255,5 +302,6 @@ test('the merge question says what each answer leads to', () => {
   const question = between('**The merge question.**', 'Show the plan in a few lines')
   assert.match(question, /"yes" may not be enough/)
   assert.match(question, /`Bash\(gh pr merge \*\)`/)
+  assert.match(question, /tries that merge once itself.*ends after the units of the current wave/)
   assert.match(question, /stop before the merge \(nothing is started/)
 })
