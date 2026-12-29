@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-const FILE = new URL('../claude/plugins/vam-harness/skills/deliver/references/deliver.workflow.js', import.meta.url)
+const FILE = new URL('../claude/plugins/vam-harness/workflows/deliver-run.js', import.meta.url)
 const AsyncFunction = (async () => {}).constructor
 const script = new AsyncFunction('args', 'agent', 'parallel', 'log',
   readFileSync(FILE, 'utf8').replace('export const meta', 'const meta'))
@@ -157,4 +157,52 @@ test('the review steps have no schema, ask for the Nits, and take the right targ
     const target = step === 'review' ? OTHER_STEPS.implement.prUrl : `${SHA}..${OTHER_STEPS.fix.headSha}`
     assert.ok(prompt.includes(`\`high ${target} --include-nits --include-pre-existing\``), step)
   }
+})
+
+const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+const SKILL = read('claude/plugins/vam-harness/skills/deliver/SKILL.md')
+const PLUGIN = JSON.parse(read('claude/plugins/vam-harness/.claude-plugin/plugin.json'))
+
+test('the skill starts the workflow by the name that the plugin registers', () => {
+  const metaName = /export const meta = \{\s*name: '([^']+)'/.exec(readFileSync(FILE, 'utf8'))[1]
+  const started = [...SKILL.matchAll(/Workflow\(\{\s*name: "([^"]+)"/g)].map(m => m[1])
+  assert.ok(started.length > 0)
+  for (const name of started) assert.equal(name, `${PLUGIN.name}:${metaName}`)
+  assert.doesNotMatch(SKILL, /scriptPath:/)
+})
+
+test('both manifests have the same version', () => {
+  const entry = JSON.parse(read('.claude-plugin/marketplace.json')).plugins.find(p => p.name === PLUGIN.name)
+  assert.equal(entry.version, PLUGIN.version)
+})
+
+test('every step waits out a short outage, and still stops at once on a refusal', async () => {
+  const { calls, steps } = await run({ review: result([important]), 'review-fixes': result([nit]) })
+  assert.deepEqual(steps, ['implement', 'review', 'fix', 'review-fixes', 'final-fix', 'merge'])
+  for (const { step, prompt } of calls) {
+    const rule = start => { const l = prompt.split('\n').find(x => x.startsWith(start)); assert.ok(l, `${step}: ${start}`); return l }
+    const wait = rule('- A short outage')
+    assert.ok(wait.includes('`git ls-remote origin HEAD`'), step)
+    assert.ok(wait.includes('`gh api --hostname example.com repos/owner/name`'), step)
+    assert.match(wait, /30 minutes/, step)
+    assert.match(wait, /10-minute limit/, step)
+    const stop = rule('- Anything else outside the code')
+    assert.match(stop, /expired sign-in, a refused permission, branch protection/, step)
+    assert.match(stop, /do not wait.*stop at once.*"blocked"/, step)
+    assert.match(rule('- If you stop with a commit that is not pushed'), /full commit id in "reason"/, step)
+  }
+})
+
+test('a repeated step continues from a commit that was not pushed', async () => {
+  const first = await run({ review: result([important]), fix: { status: 'blocked', reason: `host unreachable; commit ${SHA} is not pushed` } })
+  const { out, calls } = await run({ 'review-fixes': result([]) }, { prior: first.out.units, retry: { 'one:fix': 1 } })
+  assert.equal(out.status, 'merged')
+  const note = calls[0].prompt.slice(calls[0].prompt.indexOf('(Attempt 2.'))
+  assert.ok(note.includes(SHA))
+  assert.match(note, /shared object store/)
+  assert.ok(note.includes('git merge-base --is-ancestor origin/deliver/one <id>'))
+  assert.match(note, /no remote branch yet.*origin\/main/)
+  assert.ok(note.includes('git switch --detach <id>'))
+  assert.match(note, /do not redo the work/i)
+  assert.ok(!calls[1].prompt.includes('(Attempt'), 'only the retried step gets the note')
 })

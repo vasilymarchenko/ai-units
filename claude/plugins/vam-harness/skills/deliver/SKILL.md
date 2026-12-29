@@ -76,9 +76,16 @@ worktrees are cut from it. If it is not, say so and stop.
      hangs the run for as long as the user is away, and the workflow never returns. The
      agents run `git push`, `gh pr create`, `gh pr comment`, `gh api` (GET and POST),
      `gh pr merge` and the checks. They must go through without a prompt: the session's
-     permission mode lets them run (auto mode, or a mode that skips prompts), or the
+     permission mode lets them run (auto mode, except for the merge: see the next point; or
+     a mode that skips prompts), or the
      `permissions.allow` rules in the user's and the project's `settings.json` cover
      them. If you cannot tell that they do, it is a question for step 3.
+   - **Auto mode may still refuse the merge.** It covers the other commands, but one of its
+     default safety rules can refuse `gh pr merge` for a pull request that no human has
+     approved. What settles it is a rule that the **user** has set, for example
+     `Bash(gh pr merge *)` in `permissions.allow` of the user's settings. Look whether there
+     is one; if not, step 3 asks for the approval. Never add or edit a permission rule or
+     an auto-mode setting yourself.
    - The description of the `code-review` skill in this session names `--include-nits`. If it
      does not, Claude Code is too old and the reviews would lose Nits: say so and stop. If
      the session shows no description, `"${CLAUDE_CODE_EXECPATH:-claude}" --version` (in Bash)
@@ -149,6 +156,13 @@ questions; put a recommended option first). Typical ones:
   switches the permission mode or adds allow rules before leaving;
 - the workflow size from step 1.
 
+**The merge question.** In auto mode without the user's own rule for `gh pr merge` (step 1),
+the block always includes one question that names the exact act: *merge the pull requests of
+this run, in `<slug>`, into `<base>`, with no human review?* Fill in the repository and the
+base. Options: yes / stop before the merge. Skip it only when the user already said exactly
+this in the session; a general "deliver this" is not that. On "stop before the merge", do not
+start the run: say that this skill always merges, and end there.
+
 Show the plan in a few lines with it: the units, their order, the agent count. If
 nothing is open, show the plan and go on without asking.
 
@@ -156,12 +170,11 @@ Then say plainly: **"From here on I will not ask anything."** — and keep to it
 
 ## 4. Run
 
-Turn on keep-awake if available. Start the workflow from this skill's script (the path is
-under this skill's base directory, shown when the skill loads):
+Turn on keep-awake if available. Start the workflow by its name; the plugin ships it:
 
 ```
 Workflow({
-  scriptPath: "<skill base>/references/deliver.workflow.js",
+  name: "vam-harness:deliver-run",
   args: {
     docPath:     "<absolute path of the task document>",
     repo:        { slug: "<host>/<owner>/<name>", base: "<base branch>", mainCheckout: "<absolute path of this checkout>" },
@@ -181,16 +194,29 @@ dependencies, cycles, the repository fields) and stops with step `plan` before a
 runs if something is wrong. It runs in the background; you are notified when it ends. Do
 not poll it.
 
+**Note the run id** (`wf_...`) that the tool returns, for this start and for every resume:
+each has its own, and the cleanup in step 6 needs them all.
+
+If the tool does not know the name: read the shipped script,
+`<skill base>/../../workflows/deliver-run.js` (the skill's base directory is shown when the
+skill loads), and pass it whole and unchanged as `script`, with the same `args`. Never
+retype, shorten or patch it. Say so in the report. Do not start it with `scriptPath`: the
+tool refuses a file outside the session's folders.
+
 ## 5. Supervise stops
 
 The workflow returns `{status: "merged" | "stopped", stops: [{unit, step, status,
 reason}], merged, notStarted, units}`. A wave runs to its end, so several units can stop
 in one run. On `stopped`, handle **every** entry of `stops`, reading that unit's results:
 
-- **Outside blocker** (network, a host rejecting this machine, sign-in expired): wait for
-  it in the background with a bounded loop — for example
-  `until gh api --hostname <host> user >/dev/null 2>&1; do sleep 60; done` with a time
-  limit of a few hours — then resume.
+- **Outside blocker** (network, a host rejecting this machine, sign-in expired): the agents
+  wait out an outage of up to 30 minutes themselves, so this one is longer, or a sign-in.
+  Wait for it in the background with a bounded loop that probes this repository over both
+  routes — for example `until git ls-remote origin HEAD >/dev/null 2>&1 && gh api --hostname
+  <host> repos/<owner>/<name> >/dev/null 2>&1; do sleep 60; done` with a time limit of a few
+  hours — then resume. Do not probe with the general `user` call: it can succeed while the
+  repository is still refused. When the reason names a commit that is not pushed, leave the
+  commit and its worktree as they are: the next attempt continues from it.
 - **An agent failed or died** (a flaky tool, a timeout), or step `unknown` (the script
   failed inside the unit; read the run's `journal.jsonl`): resume once.
 - **A review step has no usable result** (the reason says that the report did not arrive, or
@@ -213,8 +239,8 @@ in one run. On `stopped`, handle **every** entry of `stops`, reading that unit's
 - **`plan` step**: fix the plan and resume. The result still holds the units you passed in
   `prior`.
 
-**Resume** by starting the workflow again from the same script with the same `args`,
-plus:
+**Resume** by starting the workflow again the same way as in step 4 (by name) with the same
+`args`, plus the two fields below. Note the new run id.
 
 - `prior`: the `units` array the stopped run returned. Units it merged are skipped; in a
   stopped unit, steps that ended `done` are reused, and the stopped step and everything
@@ -234,6 +260,36 @@ Run only what step 3 settled (or the document said). These run in the user's che
 now that everything is merged: `git pull --ff-only` on the base branch first. Anything
 not settled is listed in the report as not done, never done on a guess.
 
+### Clean up the run's worktrees
+
+Every agent got a worktree `.claude/worktrees/<run id>-<n>` with a branch
+`worktree-<run id>-<n>`. Claude Code removes at once only those where nothing changed. Do
+this step yourself, from the user's checkout, and **only when the run ended `merged`**. A run
+that ended `stopped` removes nothing: a worktree may hold a commit that is not pushed.
+
+1. **Only this run's.** Take from `git worktree list --porcelain` the worktrees whose folder
+   name is exactly `<run id>-<number>`, for the run ids of the first start and of every
+   resume. Never touch another run's worktree, or a session's.
+2. `git fetch origin`. For each pull request that this run merged, read its head commit:
+   `gh pr view <number> -R <slug> --json state,headRefOid`. If the commit is not present
+   locally (`git cat-file -e <commit>^{commit}`), `git fetch origin refs/pull/<number>/head`.
+3. Remove a worktree only when **all** of this is true:
+   - `git -C <path> status --porcelain --untracked-files=normal` prints nothing;
+   - its HEAD is an ancestor of `origin/<base>` or of one of those head commits
+     (`git -C <path> merge-base --is-ancestor HEAD <commit>`). After a squash merge it is
+     not an ancestor of the base, so check both;
+   - every ignored file in it is build or dependency output, or identical to the same file
+     in the user's checkout (Claude Code copies the files that `.worktreeinclude` lists).
+     `git -C <path> status --porcelain --ignored` lists them with `!!`; look inside a folder
+     whose name does not say what it is, and compare the other files with `cmp`. Git does
+     not warn about ignored files when it removes a worktree.
+4. `git worktree remove <path>`, without `--force`, then `git branch -d <branch>` for its
+   branch `worktree-<folder name>`, never `-D`. The branch of a worktree that stays, stays
+   too. A locked worktree, or any refusal by git: leave it. No unlock, no second way, no
+   deleting by hand — also when git removed the worktree but left its folder on the disk.
+
+Note everything that is left, with the reason, for the report.
+
 ## 7. Report
 
 The user was away; the report is what they read first. In the user's language:
@@ -244,6 +300,10 @@ The user was away; the report is what they read first. In the user's language:
 - **Decisions taken alone** by the agents (from their results).
 - **Not verified:** acceptance steps that could not run unattended, anything skipped.
 - **After the merges:** what ran, what is left to the user.
+- **Worktrees:** after `merged`, every worktree, branch or folder of this run that is left,
+  with the reason. After `stopped`, say that the worktrees stayed, and name the run ids.
+- **The start,** only if the workflow did not start by its name: say that the script was
+  passed whole instead.
 
 If the app offers a push notification tool, send one line when the run ends — merged or
 stopped.
@@ -254,6 +314,11 @@ stopped.
   document per repository.
 - Workflow agents are not separate sessions: the user cannot open and steer one. Progress
   is visible in `/workflows`.
+- The merge approval from step 3 may still not reach the merge agent: a permission check
+  judges the agent's command, and the skill cannot grant the permission. Then step 5 applies:
+  one attempt in this session, then stop and report. Only the user's own rule settles it.
+- `/vam-harness:deliver-run` is the workflow that this skill starts, not a command for direct
+  use. Without `args` it stops at step `plan`.
 - The reviews need a Claude Code version whose `code-review` has `--include-nits` and
   `--include-pre-existing`: 2.1.354 has them, 2.1.334 does not. At `high` the skill aims at no
   more than 10 findings, so a review of a large pull request may leave some out.

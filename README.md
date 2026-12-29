@@ -22,7 +22,7 @@ ai-units/
 │   └── plugins/
 │       ├── vam-knowledge/    # skills, vault-agnostic
 │       ├── vam-session/      # skills
-│       ├── vam-harness/      # skills + a Workflow script
+│       ├── vam-harness/      # skills + a workflow started by name
 │       └── vaults/           # one connector plugin per vault
 │           └── vam-vault-kb/    # copy per vault; real ones need not be committed
 ├── tests/                    # offline tests of the scripts, run with `node --test`
@@ -163,7 +163,7 @@ skills have never written to is simply empty, and that is correct.
 | "what do I know about packages" | `vam-knowledge:recall` |
 | "did I ever do something like this" | `vam-knowledge:recall` |
 | "hand this off" | `vam-session:handoff` |
-| `/vam-harness:deliver <task.md>` | `vam-harness:deliver` (by name only) |
+| `/vam-harness:deliver <task.md>` | `vam-harness:deliver` (by name only; asks once, merges, cleans up its worktrees) |
 
 Skills trigger from intent, so invoking them by name is optional.
 
@@ -216,7 +216,7 @@ Either way the value lives in the connector plugin, so the choice is per vault.
 |---|---|---|---|
 | `vam-knowledge` | skills | `save`, `recall` | a vault connector below |
 | `vam-session` | skills | `handoff` | nothing |
-| `vam-harness` | skills | `deliver` | `gh` signed in, the Workflow tool, an Opus session, Claude Code 2.1.354 or later |
+| `vam-harness` | skills, workflow | `deliver`, and the `deliver-run` workflow that it starts by name | `gh` signed in, the Workflow tool, an Opus session, Claude Code 2.1.354 or later |
 | `vam-vault-kb` | connector | the `obsidian-kb` MCP server; copy it per extra vault | `npx`, `VAM_VAULT_KB` |
 
 ### Skills and vaults are separate units
@@ -303,8 +303,8 @@ there is no push/pull round-trip.
 
 ## Adding a new unit
 
-A plugin can carry `skills/`, `agents/`, `commands/`, hooks, and its own
-`.mcp.json`. To add one:
+A plugin can carry `skills/`, `agents/`, `commands/`, `workflows/`, hooks, and
+its own `.mcp.json`. To add one:
 
 1. `claude/plugins/<name>/.claude-plugin/plugin.json` with `name`, `description`, `version`.
 2. Content beside it in `skills/` / `agents/` / `commands/`.
@@ -319,7 +319,8 @@ not at all.
 - No secrets, credentials, or tokens. `.gitignore` blocks the usual suspects;
   anything machine-specific belongs in `~/.claude/settings.local.json` or a
   user environment variable.
-- No `settings.json` or workflows — machine and company scope respectively.
+- No `settings.json` or company workflows — machine and company scope respectively.
+  A workflow that a skill here starts ships in that plugin's `workflows/`.
 - No MCP servers other than those a plugin here owns. A unit's own server
   belongs in that plugin's `.mcp.json`, parameterised with `${VAR}`; company
   servers stay in `~/.claude.json`.
