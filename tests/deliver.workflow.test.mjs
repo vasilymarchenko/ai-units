@@ -305,3 +305,61 @@ test('the merge question says what each answer leads to', () => {
   assert.match(question, /tries that merge once itself.*ends after the units of the current wave/)
   assert.match(question, /stop before the merge \(nothing is started/)
 })
+
+const unitOf = (id, dependsOn = []) => ({ id, title: id, scope: 'all', branch: `deliver/${id}`, dependsOn })
+
+test('an error of the script keeps the finished steps and names the step that was running', async () => {
+  const boom = async (answers, more, at) => script({ ...PLAN, ...more }, async (prompt, opts) => {
+    const step = opts.label.split(':')[0]
+    if (step === at) throw new Error('budget is used up')
+    return step in answers ? answers[step] : OTHER_STEPS[step]
+  }, thunks => Promise.all(thunks.map(t => t())), () => {})
+  const out = await boom({ review: result([important]) }, {}, 'fix')
+  assert.equal(out.status, 'stopped')
+  assert.deepEqual(out.stops, [{ unit: 'one', step: 'fix', status: 'failed', reason: 'the script failed inside this unit: budget is used up' }])
+  const again = await run({ 'review-fixes': result([]) }, { prior: out.units, retry: { 'one:fix': 1 } })
+  assert.deepEqual(again.steps, ['fix', 'review-fixes', 'merge'])
+  assert.match(again.calls[0].prompt, /Attempt 2.*budget is used up/)
+})
+
+test('an error between the steps is "unknown" and keeps the finished steps', async () => {
+  const prUrl = { toString: null, valueOf: null } // cannot become a string, so prNumberOf() throws
+  const { out } = await run({ implement: { ...OTHER_STEPS.implement, prNumber: 0, prUrl } })
+  assert.equal(out.stops[0].step, 'unknown')
+  assert.equal(out.units[0].implement.status, 'done')
+})
+
+test('a unit that a re-run did not reach keeps its earlier results', async () => {
+  const done = { implement: OTHER_STEPS.implement, review: { status: 'done', reviewedSha: SHA, important: 1, nits: 0, commentIds: [11], summary: '', reason: '' } }
+  const stop = { unit: 'later', step: 'fix', status: 'blocked', reason: `commit ${SHA} is not pushed` }
+  const prior = [{ id: 'later', title: 'later', ...done, stop }]
+  const { out } = await run({ implement: null }, { units: [unitOf('first'), unitOf('later', ['first'])], prior })
+  assert.deepEqual(out.notStarted, ['later'])
+  assert.deepEqual(out.units.map(u => u.id), ['first', 'later'])
+  assert.deepEqual(out.units[1], prior[0])
+})
+
+test('only the host says whether the branch exists', async () => {
+  const first = await run({ implement: null })
+  const { calls } = await run({ review: result([]) }, { prior: first.out.units, retry: { 'one:implement': 1 } })
+  const [step, note] = calls[0].prompt.slice(calls[0].prompt.indexOf('Your step: IMPLEMENT')).split('(Attempt 2.')
+  for (const part of [step, note]) {
+    const ask = part.indexOf('`git ls-remote --heads origin refs/heads/deliver/one`')
+    assert.ok(ask >= 0 && ask < part.search(/git (switch --detach|merge-base --is-ancestor) origin\/deliver\/one/))
+    assert.match(part, /stale leftover, do not use it/)
+  }
+})
+
+test('an expired sign-in is reported at once, and the wait loop ends on it', () => {
+  const rule = between('- **An expired sign-in**', '- **Outside blocker**')
+  assert.match(rule, /Do not wait, do not resume and do not sign in yourself\. Send the push notification now/)
+  const wait = between('- **Outside blocker**', '- **A rate limit or an HTTP 5xx**')
+  assert.doesNotMatch(wait, /\/dev\/null/)
+  assert.match(wait, /HTTP 401.*exit 2/)
+})
+
+test('the preflight names the Workflow tool and what code-review runs', () => {
+  const list = between('**No permission prompts on the way.**', '**Auto mode may still refuse the merge.**')
+  assert.match(list, /the Workflow tool itself.*`Workflow\(vam-harness:deliver-run\)`/)
+  assert.match(list, /`code-review` skill inside the review agents.*no list is complete.*`git show`.*Allow rules alone are never enough/)
+})

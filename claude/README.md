@@ -116,7 +116,7 @@ skill at `high`, on Opus at high effort, and post their findings as PR comments.
 An agent waits out an outage of up to 30 minutes in place (network, a failing
 host, a rate limit). A longer outage stops the run, and the session resumes it
 from the stopped step when the host is back. An expired sign-in stops the run
-at once: the session waits a few hours for you to sign in again, then resumes it.
+at once: the session tells you, and resumes it when you have signed in and say so.
 A refused permission ends the run with a report; only for a refused merge does
 the session try once itself first.
 

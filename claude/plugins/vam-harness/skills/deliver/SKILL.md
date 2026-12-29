@@ -79,18 +79,28 @@ worktrees are cut from it. If it is not, say so and stop.
        `git merge-base`, `git rev-parse`, `git diff`, `git log`, `git push`,
        `git ls-remote`, `gh pr checkout`, `gh pr create`, `gh pr view`, `gh pr comment`,
        `gh pr merge`, `gh api` (GET and POST) and the checks;
+     - the `code-review` skill inside the review agents: it chooses its commands itself, so no
+       list is complete. Seen in real runs: `git show`, `git grep`, `git status`,
+       `git ls-files`, `git archive`, `git worktree`, `gh pr diff`, `gh pr list`, readers such
+       as `cat`, `sed`, `grep` and `find`, small scripts with `node` or `python`, and the
+       WebFetch tool;
      - you, in steps 4 to 6: `git ls-remote`, `gh api`, `gh pr view`, `gh pr merge`,
        `git push`, `git fetch`, `git pull`, `git worktree`, `git status`, `git cat-file`,
        `git merge-base`, `git branch`, `cmp`, `diff`, and what step 3 settles to run
        after the merges;
+     - you, for the start and for every resume: the Workflow tool itself. A resume comes hours
+       later, when nobody can answer its prompt;
      - both: a shell loop with `sleep` around the two probes `git ls-remote` and `gh api`
        (the wait for an outage).
 
      They must go through without a prompt: the session's permission mode lets them run
      (auto mode, except for the merge: see the next point; or a mode that skips prompts), or
      the `permissions.allow` rules in the user's and the project's `settings.json` cover
-     them, also in the forms used here (`git -C <path> ...`, the loop). If you cannot tell
-     that they do, it is a question for step 3.
+     them, also in the forms used here (`git -C <path> ...`, the loop). For the Workflow tool
+     such a rule is `Workflow(vam-harness:deliver-run)`; it covers the start by name, not the
+     fallback of step 4. Allow rules alone are never enough for `code-review`: without a mode
+     that lets commands run, say so in step 3 and recommend auto mode. If you cannot tell
+     that all of this goes through, it is a question for step 3.
    - **Auto mode may still refuse the merge.** It covers the other commands, but one of its
      default safety rules can refuse `gh pr merge` for a pull request that no human has
      approved. What settles it is a rule that the **user** has set, for example
@@ -245,14 +255,30 @@ reason, earlier?}], merged, notStarted, units}`; `earlier` holds the older stops
 unit. A wave runs to its end, so several units can stop in one run. On `stopped`, handle
 **every** entry of `stops`, reading that unit's results:
 
-- **Outside blocker** (network, a host rejecting this machine, sign-in expired): the agents
-  wait out an outage of up to 30 minutes themselves, so this one is longer, or a sign-in.
-  Wait for it in the background with a bounded loop that probes this repository over both
-  routes — for example `until git ls-remote origin HEAD >/dev/null 2>&1 && gh api --hostname
-  <host> repos/<owner>/<name> >/dev/null 2>&1; do sleep 60; done` with a time limit of a few
-  hours — then resume. Do not probe with the general `user` call: it can succeed while the
-  repository is still refused. When the reason names a commit that is not pushed,
-  leave the commit and its worktree as they are: the next attempt continues from it.
+- **An expired sign-in** (`git` or `gh` says that you are not signed in, HTTP 401, a refused
+  key): only the user can fix it, so waiting does not help. Do not wait, do not resume and do
+  not sign in yourself. Send the push notification now, stop and report: which host, the exact
+  message, and that the run continues from the stopped step when they have signed in and
+  say so here. Then resume.
+- **Outside blocker** (network, a host rejecting this machine): the agents wait out an outage
+  of up to 30 minutes themselves, so this one is longer. Wait for it in the background with
+  this loop, in Bash. It probes this repository over both routes, prints every error, and
+  ends by itself after about four hours:
+
+  ```bash
+  while [ $SECONDS -lt 14400 ]; do
+    if out=$( { git ls-remote origin HEAD && gh api --hostname <host> repos/<owner>/<name> --silent; } 2>&1 ); then echo "host is back"; exit 0; fi
+    echo "$out"
+    case "$out" in *"HTTP 401"*|*"gh auth login"*|*"Authentication failed"*|*"Permission denied (publickey"*) echo "sign-in"; exit 2;; esac
+    sleep 60
+  done
+  echo "still down"; exit 1
+  ```
+
+  Exit code 0: resume. 2: an expired sign-in, see above. 1: stop and report. Do not probe
+  with the general `user` call: it can succeed while the repository is still refused. When
+  the reason names a commit that is not pushed, leave the commit and its worktree as they
+  are: the next attempt continues from it.
 - **A rate limit or an HTTP 5xx** is an outside blocker too, but the two probes are not enough:
   they can succeed at once while the call that failed still fails. Before you resume:
   - rate limit: wait until the reset time. Take it from the reason, or read
@@ -263,8 +289,9 @@ unit. A wave runs to its end, so several units can stop in one run. On `stopped`
   - then run the loop above, with a probe of the kind of call that failed. For a `gh pr`
     command add `gh api graphql --hostname <host> -f
     query='{repository(owner:"<owner>",name:"<name>"){id}}'`.
-- **An agent failed or died** (a flaky tool, a timeout), or step `unknown` (the script
-  failed inside the unit; read the run's `journal.jsonl`): resume once.
+- **An agent failed or died** (a flaky tool, a timeout), or the script failed inside the unit
+  (the reason says so; read the run's `journal.jsonl`): resume once. Step `unknown` means that
+  no step was running. It takes no `retry` key; the unit goes on after its last `done` step.
 - **A review step has no usable result** (the reason says that the report did not arrive, or
   what is wrong with the result): resume once. If it stops the same way again, stop and
   report. Do not review here instead, and do not patch the script to get past it.
@@ -296,7 +323,8 @@ new run id.
   after it run live.
 - `retry`: only the steps that stopped in the last run. Drop the key of a step that has ended
   `done` since: a key makes its step run again, with the old reasons in its prompt. (After a
-  `plan` stop nothing ran, so keep the correct keys of that start.) For each stopped step,
+  `plan` stop nothing ran, so keep the correct keys of that start. Keep them also for a unit
+  in `notStarted` or with step `unknown`, when their step is not `done`.) For each stopped step,
   key `"<unit id>:<step>"`, value its attempt count
   (steps: `implement`, `review`, `fix`, `review-fixes`, `final-fix`, `merge`). The agent
   is told it is a repeat and checks what the earlier attempt left. To re-run a step that
