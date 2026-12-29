@@ -186,10 +186,13 @@ test('every step waits out a short outage, and still stops at once on a refusal'
     assert.ok(wait.includes('`gh api --hostname example.com repos/owner/name`'), step)
     assert.match(wait, /30 minutes/, step)
     assert.match(wait, /10-minute limit/, step)
+    assert.match(wait, /HTTP 5xx/, step)
+    assert.match(wait, /rate limit.*not a refused permission/, step)
     const stop = rule('- Anything else outside the code')
     assert.match(stop, /expired sign-in, a refused permission, branch protection/, step)
     assert.match(stop, /do not wait.*stop at once.*"blocked"/, step)
     assert.match(rule('- If you stop with a commit that is not pushed'), /full commit id in "reason"/, step)
+    assert.match(rule('- Before you stop'), /commit unfinished work.*do not push it.*unfinished/, step)
   }
 })
 
@@ -205,4 +208,52 @@ test('a repeated step continues from a commit that was not pushed', async () => 
   assert.ok(note.includes('git switch --detach <id>'))
   assert.match(note, /do not redo the work/i)
   assert.ok(!calls[1].prompt.includes('(Attempt'), 'only the retried step gets the note')
+})
+
+test('the id of an unpushed commit survives a retry whose agent died', async () => {
+  const reason = `host unreachable; commit ${SHA} is not pushed`
+  const first = await run({ review: result([important]), fix: { status: 'blocked', reason } })
+  assert.deepEqual(first.out.stops, [{ unit: 'one', step: 'fix', status: 'blocked', reason }])
+  const second = await run({ fix: null }, { prior: first.out.units, retry: { 'one:fix': 1 } })
+  assert.equal(second.out.status, 'stopped')
+  const third = await run({ 'review-fixes': result([]) }, { prior: second.out.units, retry: { 'one:fix': 2 } })
+  assert.equal(third.out.status, 'merged')
+  const note = third.calls[0].prompt.slice(third.calls[0].prompt.indexOf('(Attempt 3.'))
+  assert.ok(note.includes(SHA))
+  assert.ok(note.indexOf(SHA) < note.indexOf('died or was skipped'), 'oldest first')
+})
+
+test('the reasons of another step do not reach a repeated step', async () => {
+  const first = await run({ review: null })
+  const second = await run({ review: result([important]), fix: { status: 'blocked', reason: 'host unreachable' } }, { prior: first.out.units, retry: { 'one:review': 1 } })
+  const third = await run({ 'review-fixes': result([]) }, { prior: second.out.units, retry: { 'one:fix': 1 } })
+  assert.match(third.calls[0].prompt, /Attempt 2.*host unreachable/)
+  assert.doesNotMatch(third.calls[0].prompt, /died or was skipped/)
+})
+
+const text = SKILL.replace(/\s+/g, ' ')
+const between = (from, to) => { const i = text.indexOf(from); const j = text.indexOf(to, i); assert.ok(i >= 0 && j > i, from); return text.slice(i, j) }
+
+test('the permission preflight names every git and gh command of the run', async () => {
+  const { calls } = await run({ review: result([important]), 'review-fixes': result([nit]) })
+  const listed = between('**No permission prompts on the way.**', '**Auto mode may still refuse the merge.**')
+  const named = [...[SKILL, ...calls.map(c => c.prompt)].join('\n').matchAll(/(?:`|until |&& )(git(?: -C \S+)? [a-z][a-z-]+|gh api|gh [a-z]+ [a-z]+)/g)]
+    .map(m => m[1].replace(/ -C \S+/, ''))
+  assert.ok(named.length > 20)
+  const beforeTheStart = ['gh auth status', 'gh repo view'] // the user is still there
+  const missing = [...new Set([...named, 'git add', 'git commit', 'sleep', 'cmp', 'diff'])]
+    .filter(c => !beforeTheStart.includes(c) && !listed.includes(`\`${c}\``))
+  assert.deepEqual(missing, [])
+})
+
+test('the fallback start compares the script before any agent runs', () => {
+  const fallback = between('If the tool does not know the name', '## 5.')
+  assert.match(fallback, /without `args`.*step `plan`.*`diff --strip-trailing-cr.*with the real `args`/)
+})
+
+test('the merge question says what each answer leads to', () => {
+  const question = between('**The merge question.**', 'Show the plan in a few lines')
+  assert.match(question, /"yes" may not be enough/)
+  assert.match(question, /`Bash\(gh pr merge \*\)`/)
+  assert.match(question, /stop before the merge \(nothing is started/)
 })

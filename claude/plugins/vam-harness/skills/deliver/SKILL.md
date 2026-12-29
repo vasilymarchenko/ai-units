@@ -73,13 +73,24 @@ worktrees are cut from it. If it is not, say so and stop.
    - `gh auth status` shows a sign-in for the repository's host; `gh repo view <slug>
      --json viewerPermission` is `WRITE` or higher; `git ls-remote origin` works.
    - **No permission prompts on the way.** An agent's command that waits for a prompt
-     hangs the run for as long as the user is away, and the workflow never returns. The
-     agents run `git push`, `gh pr create`, `gh pr comment`, `gh api` (GET and POST),
-     `gh pr merge` and the checks. They must go through without a prompt: the session's
-     permission mode lets them run (auto mode, except for the merge: see the next point; or
-     a mode that skips prompts), or the
-     `permissions.allow` rules in the user's and the project's `settings.json` cover
-     them. If you cannot tell that they do, it is a question for step 3.
+     hangs the run for as long as the user is away, and the workflow never returns. A prompt
+     for one of your own commands after the start hangs it too. These must go through:
+     - the agents: `git fetch`, `git switch`, `git add`, `git commit`, `git merge`,
+       `git merge-base`, `git rev-parse`, `git diff`, `git log`, `git push`,
+       `git ls-remote`, `gh pr checkout`, `gh pr create`, `gh pr view`, `gh pr comment`,
+       `gh pr merge`, `gh api` (GET and POST) and the checks;
+     - you, in steps 4 to 6: `git ls-remote`, `gh api`, `gh pr view`, `gh pr merge`,
+       `git push`, `git fetch`, `git pull`, `git worktree`, `git status`, `git cat-file`,
+       `git merge-base`, `git branch`, `cmp`, `diff`, and what step 3 settles to run
+       after the merges;
+     - both: a shell loop with `sleep` around the two probes `git ls-remote` and `gh api`
+       (the wait for an outage).
+
+     They must go through without a prompt: the session's permission mode lets them run
+     (auto mode, except for the merge: see the next point; or a mode that skips prompts), or
+     the `permissions.allow` rules in the user's and the project's `settings.json` cover
+     them, also in the forms used here (`git -C <path> ...`, the loop). If you cannot tell
+     that they do, it is a question for step 3.
    - **Auto mode may still refuse the merge.** It covers the other commands, but one of its
      default safety rules can refuse `gh pr merge` for a pull request that no human has
      approved. What settles it is a rule that the **user** has set, for example
@@ -159,9 +170,20 @@ questions; put a recommended option first). Typical ones:
 **The merge question.** In auto mode without the user's own rule for `gh pr merge` (step 1),
 the block always includes one question that names the exact act: *merge the pull requests of
 this run, in `<slug>`, into `<base>`, with no human review?* Fill in the repository and the
-base. Options: yes / stop before the merge. Skip it only when the user already said exactly
-this in the session; a general "deliver this" is not that. On "stop before the merge", do not
-start the run: say that this skill always merges, and end there.
+base. The question also says that "yes" may not be enough: auto mode can still refuse the
+merge, and then the run stops at the first pull request. Only the user's own rule settles it:
+`Bash(gh pr merge *)` in `permissions.allow` of their settings, which they can add now, before
+they leave. Options, with these words in them:
+
+- yes;
+- stop before the merge (nothing is started: no branch, no pull request, no review, because
+  this skill always merges).
+
+Skip the question only when the user already said exactly this in the session. The request to
+deliver is their approval for this skill (see the fixed rules), but a general "deliver this"
+does not name a merge without human review, and that is what auto mode's check looks for. So
+ask anyway. On "stop before the merge", do not start the run: say that this skill always
+merges, and end there.
 
 Show the plan in a few lines with it: the units, their order, the agent count. If
 nothing is open, show the plan and go on without asking.
@@ -199,15 +221,26 @@ each has its own, and the cleanup in step 6 needs them all.
 
 If the tool does not know the name: read the shipped script,
 `<skill base>/../../workflows/deliver-run.js` (the skill's base directory is shown when the
-skill loads), and pass it whole and unchanged as `script`, with the same `args`. Never
-retype, shorten or patch it. Say so in the report. Do not start it with `scriptPath`: the
-tool refuses a file outside the session's folders.
+skill loads), and pass it whole and unchanged as `script`. Never retype it from memory,
+shorten or patch it. Do not point `scriptPath` at the shipped file: the tool refuses a file
+outside the session's folders. Check the passed text before any agent runs:
+
+1. Pass the `script` without `args`. It stops at step `plan` and starts no agent. The tool
+   saves the text to a file and returns its path.
+2. Compare the two: `diff --strip-trailing-cr <shipped script> <returned path>`. Only a
+   missing line break at the end of the file is allowed. Any other difference, or a first
+   start that did not stop at `plan`: do not repair the copy, stop and report.
+3. Start the run with `scriptPath` set to the returned path, with the real `args`. A
+   resume uses the same path, so the script is passed only once.
+
+Say in the report that the start went this way.
 
 ## 5. Supervise stops
 
 The workflow returns `{status: "merged" | "stopped", stops: [{unit, step, status,
-reason}], merged, notStarted, units}`. A wave runs to its end, so several units can stop
-in one run. On `stopped`, handle **every** entry of `stops`, reading that unit's results:
+reason, earlier?}], merged, notStarted, units}`; `earlier` holds the older stops of that
+unit. A wave runs to its end, so several units can stop in one run. On `stopped`, handle
+**every** entry of `stops`, reading that unit's results:
 
 - **Outside blocker** (network, a host rejecting this machine, sign-in expired): the agents
   wait out an outage of up to 30 minutes themselves, so this one is longer, or a sign-in.
@@ -215,8 +248,9 @@ in one run. On `stopped`, handle **every** entry of `stops`, reading that unit's
   routes — for example `until git ls-remote origin HEAD >/dev/null 2>&1 && gh api --hostname
   <host> repos/<owner>/<name> >/dev/null 2>&1; do sleep 60; done` with a time limit of a few
   hours — then resume. Do not probe with the general `user` call: it can succeed while the
-  repository is still refused. When the reason names a commit that is not pushed, leave the
-  commit and its worktree as they are: the next attempt continues from it.
+  repository is still refused. For a rate limit, first wait for the reset time that the reason
+  names: the probes can succeed before it. When the reason names a commit that is not
+  pushed, leave the commit and its worktree as they are: the next attempt continues from it.
 - **An agent failed or died** (a flaky tool, a timeout), or step `unknown` (the script
   failed inside the unit; read the run's `journal.jsonl`): resume once.
 - **A review step has no usable result** (the reason says that the report did not arrive, or
@@ -239,8 +273,9 @@ in one run. On `stopped`, handle **every** entry of `stops`, reading that unit's
 - **`plan` step**: fix the plan and resume. The result still holds the units you passed in
   `prior`.
 
-**Resume** by starting the workflow again the same way as in step 4 (by name) with the same
-`args`, plus the two fields below. Note the new run id.
+**Resume** by starting the workflow again the same way as in step 4 (by name, or by the
+returned path after the fallback) with the same `args`, plus the two fields below. Note the
+new run id.
 
 - `prior`: the `units` array the stopped run returned. Units it merged are skipped; in a
   stopped unit, steps that ended `done` are reused, and the stopped step and everything
@@ -303,7 +338,7 @@ The user was away; the report is what they read first. In the user's language:
 - **Worktrees:** after `merged`, every worktree, branch or folder of this run that is left,
   with the reason. After `stopped`, say that the worktrees stayed, and name the run ids.
 - **The start,** only if the workflow did not start by its name: say that the script was
-  passed whole instead.
+  passed whole instead, and that it was the same as the shipped one.
 
 If the app offers a push notification tool, send one line when the run ends — merged or
 stopped.

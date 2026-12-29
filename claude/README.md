@@ -113,9 +113,10 @@ For each pull request the workflow runs implement → review → fix → review 
 fixes → final fix → merge, each agent in its own worktree. Implementation, fixes
 and merges run on Opus at medium effort; reviews use the built-in `code-review`
 skill at `high`, on Opus at high effort, and post their findings as PR comments.
-An agent waits out a network outage of up to 30 minutes in place. Anything else
-outside the code (sign-in, a refused permission, a longer outage) stops the run,
-and the session resumes it from the stopped step.
+An agent waits out an outage of up to 30 minutes in place (network, a failing
+host, a rate limit). A longer outage stops the run, and the session resumes it
+from the stopped step when the host is back. A refused permission ends the run
+with a report; only for a refused merge does the session try once itself first.
 
 The merge happens with no human review. Auto mode may refuse that, so the skill
 asks for this approval in plain words at the start, unless your own settings

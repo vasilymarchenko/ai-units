@@ -307,7 +307,7 @@ A plugin can carry `skills/`, `agents/`, `commands/`, `workflows/`, hooks, and
 its own `.mcp.json`. To add one:
 
 1. `claude/plugins/<name>/.claude-plugin/plugin.json` with `name`, `description`, `version`.
-2. Content beside it in `skills/` / `agents/` / `commands/`.
+2. Content beside it in `skills/` / `agents/` / `commands/` / `workflows/`.
 3. A new entry in `.claude-plugin/marketplace.json` pointing at `./claude/plugins/<name>`.
 
 Group by dependency, not by theme: units that need the same MCP server or
