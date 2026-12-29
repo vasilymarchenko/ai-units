@@ -107,16 +107,27 @@ No prerequisites.
 
 `deliver` is the supervisor: it reads the document, decides whether to split it
 (one pull request unless there is a stated reason), asks every open question in
-one block at the start, then runs
-[`deliver.workflow.js`](plugins/vam-harness/skills/deliver/references/deliver.workflow.js).
+one block at the start, then starts the plugin's workflow
+[`vam-harness:deliver-run`](plugins/vam-harness/workflows/deliver-run.js) by name.
 For each pull request the workflow runs implement → review → fix → review of the
 fixes → final fix → merge, each agent in its own worktree. Implementation, fixes
 and merges run on Opus at medium effort; reviews use the built-in `code-review`
 skill at `high`, on Opus at high effort, and post their findings as PR comments.
-The session stops a run on anything outside the code (sign-in, network, a refused
-permission) and resumes it from the stopped step.
+An agent waits out an outage of up to 30 minutes in place (network, a failing
+host, a rate limit). A longer outage stops the run, and the session resumes it
+from the stopped step when the host is back. An expired sign-in stops the run
+at once: the session waits a few hours for you to sign in again, then resumes it.
+A refused permission ends the run with a report; only for a refused merge does
+the session try once itself first.
+
+The merge happens with no human review. Auto mode may refuse that, so the skill
+asks for this approval in plain words at the start, unless your own settings
+already allow `gh pr merge`; it never changes permission settings. After a merged
+run it removes its own worktrees when nothing in them can be lost, and reports
+the ones it left.
 
 Invoked by name only (`/vam-harness:deliver <path>`): one run spends many agents.
+`/vam-harness:deliver-run` is the workflow behind it and not for direct use.
 
 Prerequisites: `gh` signed in to the repository's host with write access, the
 Workflow tool, Claude Code 2.1.354 or later (`code-review` needs
